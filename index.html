@@ -3313,6 +3313,7 @@ function vistaReglas() {
       'Los primeros en anotarse hasta llenar el cupo son <b>titulares</b>. Los que llegan después quedan de <b>suplentes</b> (S1, S2…), en orden de llegada.',
       'Si no podés ir, tocá <b>Me bajo</b> lo antes posible: entra automáticamente el S1. <b>Bajarse avisando no cuenta como falta.</b>',
       'Con <b>Copiar para WhatsApp</b> mandás la lista al grupo.',
+      'Si viene alguien sin la app, un admin toca <b>Agregar invitado</b> abajo de la lista: lo carga con nombre, posición y nivel, o lo anota con un toque si ya vino otras veces.',
       'Arriba aparecen los <b>avisos importantes</b>: si alguien se bajó, si faltan jugadores para hoy o mañana, o si el partido se <b>suspendió</b>. Todos quedan en la <b>' + ic('bell') + ' campanita</b> de arriba (el número rojo son los que no viste) y desde ahí activás las notificaciones al celu.',
       'Podés <b>instalar Fulbo como app</b> (mirá la guía de arriba).',
       'Si el admin cargó la ciudad, arriba ves el <b>pronóstico del clima</b> para la hora del partido (aparece cuando faltan 16 días o menos).',
@@ -3643,8 +3644,41 @@ function lista(d) {
       <ul class="divide-y divide-slate-800">
         ${d.suplentes.map((p, i) => filaJugador(p, 'S' + (i + 1), 'bg-amber-500/15 text-amber-300')).join('')}
       </ul>` : ''}
-    ${esAdmin() && D.grupo.anotados.length ? `<button data-action="reemplazar" class="${BTN_SEC} w-full mt-4 text-sm inline-flex items-center justify-center gap-2">${ICONO_REEMPLAZAR} Reemplazar a alguien</button>` : ''}
+    ${esAdmin() ? `
+      <div class="grid ${D.grupo.anotados.length && !listaBloqueada() ? 'grid-cols-2' : 'grid-cols-1'} gap-2 mt-4">
+        ${listaBloqueada() ? '' : `<button data-action="nuevo-invitado" class="${BTN_SEC} text-sm inline-flex items-center justify-center gap-2">${ic('user-plus')} Agregar invitado</button>`}
+        ${D.grupo.anotados.length ? `<button data-action="reemplazar" class="${BTN_SEC} text-sm inline-flex items-center justify-center gap-2">${ICONO_REEMPLAZAR} Reemplazar a alguien</button>` : ''}
+      </div>` : ''}
   `);
+}
+
+// Anotar a alguien sin cuenta desde la lista (los admins): uno nuevo, o uno que ya vino otras veces.
+function modalInvitado() {
+  const anotados = new Set(D.grupo.anotados);
+  const deAntes = Object.keys(D.grupo.invitados).filter(id => !anotados.has(id)).map(jugador).filter(Boolean)
+    .sort((a, b) => a.usuario.localeCompare(b.usuario));
+  return modal(`
+    <h2 class="text-xl font-black">${ic('user-plus', 'text-emerald-400')} Agregar invitado</h2>
+    <p class="text-sm text-slate-400 mt-1">Alguien que juega sin tener la app. Queda anotado al final de la lista.</p>
+    ${deAntes.length ? `
+      <p class="text-xs font-bold uppercase tracking-wider text-slate-500 mt-4 mb-2">Vinieron otras veces</p>
+      <div class="flex flex-wrap gap-2">
+        ${deAntes.map(p => `<button data-action="anotar-invitado" data-id="${p.id}" class="inline-flex items-center gap-1.5 rounded-full bg-slate-800 hover:bg-emerald-500/20 hover:text-emerald-200 pl-1 pr-3 py-1 text-sm transition">${avatar(p, 22)} ${esc(p.usuario)} <span class="text-emerald-400">+</span></button>`).join('')}
+      </div>
+      <p class="text-xs font-bold uppercase tracking-wider text-slate-500 mt-4">Uno nuevo</p>` : ''}
+    <form data-form="invitado" class="space-y-2 mt-3">
+      <input id="mi-nombre" name="nombre" required maxlength="20" placeholder="Nombre" class="${INPUT}">
+      ${selectorPos('mi-pos')}
+      <div class="flex items-center justify-between gap-3">
+        <span class="text-sm text-slate-400">Nivel <span class="text-xs text-slate-500">(para equilibrar)</span></span>
+        <input type="hidden" id="mi-nivel" name="nivel" value="${NIVEL_DEFAULT}" data-out="mi-nivel-out">
+        ${stepper(NIVEL_DEFAULT, 'data-action="paso" data-target="mi-nivel"', 'mi-nivel-out')}
+      </div>
+      <div class="flex gap-2 pt-2">
+        <button type="button" data-action="cerrar-modal" class="${BTN_SEC} text-sm flex-1">Cancelar</button>
+        <button class="${BTN_OK} text-sm flex-1">+ Anotarlo</button>
+      </div>
+    </form>`);
 }
 
 // Los que van a ver el partido: no juegan, pero así saben quién más va.
@@ -6921,11 +6955,12 @@ function renderModal() {
   if (ui.modal === 'fecha' && !esAdmin()) ui.modal = null;
   if (ui.modal === 'torneo-res' && !puedeCargar(ctxT().t, partidoK(ctxT().t, ui.torneoK))) ui.modal = null;
   if (ui.modal === 'arbitro' && !esAdmin()) ui.modal = null;
-  if (ui.modal === 'acciones-partido' && !(esAdmin() && ['cerrado', 'enjuego'].includes(fasePartido()))) ui.modal = null;
+  if (ui.modal === 'invitado' && (!esAdmin() || listaBloqueada())) ui.modal = null;
+  if (ui.modal === 'acciones-partido' &&!(esAdmin() && ['cerrado', 'enjuego'].includes(fasePartido()))) ui.modal = null;
   if (ui.modal === 'equipo' && !(ctxT().t?.equipos?.[ui.eqI] && puedeEditarEquipo(ctxT().t, ui.eqI))) ui.modal = null;
   if (ui.modal === 'reemplazar' && ui.reemplazar && !D.grupo.anotados.includes(ui.reemplazar)) ui.reemplazar = null;
   return ui.modal === 'mvp-votar' ? modalVotarMvp() : ui.modal === 'mvp-editar' ? modalEditarMvp()
-    : ui.modal === 'faltas' ? modalFaltas() : ui.modal === 'reemplazar' ? modalReemplazar() : ui.modal === 'avisos' ? modalAvisos() : ui.modal === 'calificar' ? modalCalificar() : ui.modal === 'bajar' ? modalBajar() : ui.modal === 'foto' ? modalFoto() : ui.modal === 'recalificar' ? modalRecalificar() : ui.modal === 'ficha' ? modalFicha() : ui.modal === 'instalar' ? modalInstalar() : ui.modal === 'cancha' ? modalCancha() : ui.modal === 'fecha' ? modalFecha() : ui.modal === 'torneo-res' ? modalTorneoResultado() : ui.modal === 'arbitro' ? modalArbitro() : ui.modal === 'acciones-partido' ? modalAccionesPartido() :ui.modal === 'equipo' ? modalEquipo() : '';
+    : ui.modal === 'faltas' ? modalFaltas() : ui.modal === 'reemplazar' ? modalReemplazar() : ui.modal === 'avisos' ? modalAvisos() : ui.modal === 'calificar' ? modalCalificar() : ui.modal === 'bajar' ? modalBajar() : ui.modal === 'foto' ? modalFoto() : ui.modal === 'recalificar' ? modalRecalificar() : ui.modal === 'ficha' ? modalFicha() : ui.modal === 'instalar' ? modalInstalar() : ui.modal === 'cancha' ? modalCancha() : ui.modal === 'fecha' ? modalFecha() : ui.modal === 'torneo-res' ? modalTorneoResultado() : ui.modal === 'arbitro' ? modalArbitro() : ui.modal === 'acciones-partido' ? modalAccionesPartido() : ui.modal === 'invitado' ? modalInvitado() : ui.modal === 'equipo' ? modalEquipo() : '';
 }
 
 const avisoCalificaciones = `
@@ -8088,6 +8123,11 @@ const acciones = {
       if (prox) { s.partido.cuando = prox.hora; if (prox.lugar) s.partido.lugar = prox.lugar; }
     }, prox ? `🗓️ Lista nueva para el ${fechaLinda(prox.fecha)}` : '🗓️ Lista nueva');
   },
+  'nuevo-invitado': () => { if (esAdmin()) { ui.modal = 'invitado'; render(); } },
+  'anotar-invitado': ({ id }) => {
+    ui.modal = null;
+    actualizarGrupo(s => { if (s.invitados[id] && !s.anotados.includes(id)) s.anotados.push(id); }, `${jugador(id)?.usuario || 'Invitado'} anotado`);
+  },
   'toggle-anotado': ({ id }) => actualizarGrupo(s => {
     s.anotados = s.anotados.includes(id) ? s.anotados.filter(x => x !== id) : [...s.anotados, id];
   }),
@@ -8515,7 +8555,10 @@ const formularios = {
     return actualizarGrupo(s => {
       s.invitados[id] = { nombre: f.get('nombre').trim(), posicion: f.get('posicion') };
       s.anotados.push(id);
-    }, 'Invitado anotado').then(ok => ok && nivel !== NIVEL_DEFAULT ? guardarNivel(id, nivel).then(() => ok) : ok);
+    }, 'Invitado anotado').then(ok => {
+      if (ok && ui.modal === 'invitado') { ui.modal = null; render(); }
+      return ok && nivel !== NIVEL_DEFAULT ? guardarNivel(id, nivel).then(() => ok) : ok;
+    });
   },
 };
 
