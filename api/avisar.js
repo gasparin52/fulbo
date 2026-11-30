@@ -160,10 +160,17 @@ async function rotar(gid) {
     const p = g.partido || {}, ag = g.agenda;
     const fija = !!ag?.slots?.length;
     if (!fija && !p.fecha) return { rotado: false };
+    let guardarEquipos = () => {};
     if (p.fecha) {
       const fin = Date.parse(`${p.fecha}T${horaDe(p)}:00-03:00`) + duracionMin(p) * 60e3;
       if (Date.now() < fin + 6 * 3600e3) return { rotado: false };
-      const mvp = await tx.get(db.doc(`grupos/${gid}/mvp/${p.fecha}`));
+      const mvpRef = db.doc(`grupos/${gid}/mvp/${p.fecha}`);
+      const mvp = await tx.get(mvpRef);
+      // Los equipos con los que se jugó, por si el resultado se carga después.
+      guardarEquipos = () => {
+        const e = g.equipos;
+        if (mvp.exists && e?.A?.length && !mvp.data().equipos) tx.set(mvpRef, { equipos: { A: e.A, B: e.B || [], SA: e.SA || [], SB: e.SB || [] } }, { merge: true });
+      };
       // Hasta cuándo se vota: lo que diga la votación; si no se armó, a las 15:00 del día siguiente.
       const cierra = mvp.data()?.cierra ?? Date.parse(`${p.fecha}T15:00:00-03:00`) + DIA;
       const votando = Date.now() < cierra;
@@ -171,6 +178,7 @@ async function rotar(gid) {
       // Sin fecha fija: cuando cierra la votación, la lista y los equipos quedan vacíos para la próxima.
       if (!fija) {
         if (votando) return { rotado: false };
+        guardarEquipos();
         const { suspendido, ...resto } = p;
         tx.update(ref, {
           anotados: [], equipos: null, solicitudes: {}, rehacer: null, publico: [], avisos: [],
@@ -182,6 +190,7 @@ async function rotar(gid) {
     const ayer = new Date(Date.parse(hoyArg() + 'T12:00:00Z') - DIA).toISOString().slice(0, 10);
     const [prox] = proximasFechas(ag, p.fecha && p.fecha > ayer ? p.fecha : ayer);
     if (!prox) return { rotado: false };
+    guardarEquipos();
     const { suspendido, ...resto } = p;
     tx.update(ref, {
       anotados: [], equipos: null, solicitudes: {}, rehacer: null, publico: [], avisos: [],
