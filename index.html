@@ -6296,6 +6296,25 @@ function fechaSinResultado() {
 }
 // Las fechas que el admin decidió no cargar (en este celu).
 const descartadas = () => (guardado.get(`${LS}sinResultado:${D.gid}`) || '').split(',').filter(Boolean);
+// Para cargar el resultado de una fecha pasada: el marcador si el grupo usa goles, si no quién ganó.
+const formResultadoFecha = f => `
+  ${conGoles() && !ui.sinGoles ? `
+      <form data-form="resultado" class="space-y-3">
+        <input type="hidden" name="fecha" value="${f}">
+        <div class="grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-center">
+          <label class="text-sm font-bold text-red-300">🔴 Equipo A<input id="rp-a-${f}" name="golesA" type="number" inputmode="numeric" min="0" max="99" required class="${INPUT} mt-1 text-center text-2xl font-black"></label>
+          <span class="text-slate-500 font-black pt-6">–</span>
+          <label class="text-sm font-bold text-sky-300">🔵 Equipo B<input id="rp-b-${f}" name="golesB" type="number" inputmode="numeric" min="0" max="99" required class="${INPUT} mt-1 text-center text-2xl font-black"></label>
+        </div>
+        <button class="${BTN_OK} w-full">Guardar resultado</button>
+      </form>
+      <button data-action="sin-goles" class="${BTN_CHIP} w-full mt-2 !py-2">No sé los goles, solo quién ganó</button>`
+    : `
+      <div class="grid grid-cols-3 gap-2">
+        <button data-action="resultado" data-ganador="A" data-fecha="${f}" class="${BTN} text-sm bg-red-500/15 hover:bg-red-500/25 text-red-200">Ganó<br>🔴 A</button>
+        <button data-action="resultado" data-ganador="empate" data-fecha="${f}" class="${BTN} text-sm bg-slate-800 hover:bg-slate-700">Empate</button>
+        <button data-action="resultado" data-ganador="B" data-fecha="${f}" class="${BTN} text-sm bg-sky-500/15 hover:bg-sky-500/25 text-sky-200">Ganó<br>🔵 B</button>
+      </div>`}`;
 function tarjetaResultadoPendiente() {
   const m = fechaSinResultado();
   if (!m) return '';
@@ -6306,23 +6325,7 @@ function tarjetaResultadoPendiente() {
       <button data-action="descartar-resultado" data-fecha="${f}" aria-label="No cargarlo" title="No cargarlo" class="${BTN_ICONO} !w-8 !h-8 shrink-0">${ic('x')}</button>
     </div>
     <p class="text-xs text-slate-400 mt-0.5 mb-3">Ese partido quedó sin resultado. Cargalo ahora y lo ven todos.${m.equipos ? '' : ' Los equipos de ese día no quedaron guardados, así que va sin equipos.'}</p>
-    ${conGoles() && !ui.sinGoles ? `
-      <form data-form="resultado" class="space-y-3">
-        <input type="hidden" name="fecha" value="${f}">
-        <div class="grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-center">
-          <label class="text-sm font-bold text-red-300">🔴 Equipo A<input id="rp-a" name="golesA" type="number" inputmode="numeric" min="0" max="99" required class="${INPUT} mt-1 text-center text-2xl font-black"></label>
-          <span class="text-slate-500 font-black pt-6">–</span>
-          <label class="text-sm font-bold text-sky-300">🔵 Equipo B<input id="rp-b" name="golesB" type="number" inputmode="numeric" min="0" max="99" required class="${INPUT} mt-1 text-center text-2xl font-black"></label>
-        </div>
-        <button class="${BTN_OK} w-full">Guardar resultado</button>
-      </form>
-      <button data-action="sin-goles" class="${BTN_CHIP} w-full mt-2 !py-2">No sé los goles, solo quién ganó</button>`
-    : `
-      <div class="grid grid-cols-3 gap-2">
-        <button data-action="resultado" data-ganador="A" data-fecha="${f}" class="${BTN} text-sm bg-red-500/15 hover:bg-red-500/25 text-red-200">Ganó<br>🔴 A</button>
-        <button data-action="resultado" data-ganador="empate" data-fecha="${f}" class="${BTN} text-sm bg-slate-800 hover:bg-slate-700">Empate</button>
-        <button data-action="resultado" data-ganador="B" data-fecha="${f}" class="${BTN} text-sm bg-sky-500/15 hover:bg-sky-500/25 text-sky-200">Ganó<br>🔵 B</button>
-      </div>`}`);
+    ${formResultadoFecha(f)}`);
 }
 
 const resultadoViejo = x => Date.now() >= Date.parse(`${x.fecha}T00:00:00-03:00`) + 2 * DIA;
@@ -6780,13 +6783,14 @@ function tarjetaTemporada() {
 
 // Grupo: todas las fechas con resultado, quién ganó, el mejor de cada una y los equipos.
 function tarjetaHistorialGrupo() {
-  if (!D.resultados.length) return '';
+  if (!D.resultados.length && !D.mvps.length) return '';
   const abierto = !!ui.histGrupo;
   let cuerpo = '';
   if (abierto) {
     if (todosResultados.gid !== D.gid || !todosResultados.docs) { cargarTodosResultados(); cuerpo = '<p class="text-sm text-slate-400 mt-2">Cargando…</p>'; }
     else {
-      const porFecha = Object.fromEntries([...todosResultados.docs, ...D.resultados].map(x => [x.fecha, x]));
+      const sinRes = D.mvps.filter(m => m.id <= hoyArg()).map(m => ({ fecha: m.id, falta: true }));
+      const porFecha = Object.fromEntries([...sinRes, ...todosResultados.docs, ...D.resultados].map(x => [x.fecha, x]));
       const lista = Object.values(porFecha).sort((a, b) => b.fecha.localeCompare(a.fecha));
       const lim = ui.histLim || 10;
       const mejor = f => {
@@ -6798,7 +6802,9 @@ function tarjetaHistorialGrupo() {
           ${lista.slice(0, lim).map(x => `
             <li class="py-2.5">
               <p class="text-xs text-slate-400">${esc(fechaLinda(x.fecha))}</p>
-              <p class="font-bold">${x.ganador === 'empate' ? '🤝' : '🏆'} ${esc(textoResultado(x))}</p>
+              ${x.falta ? `<div class="flex items-center justify-between gap-2"><p class="font-bold text-slate-500">Sin resultado</p>${puedeEditarEquipos() && ui.cargarFecha !== x.fecha ? `<button data-action="cargar-fecha" data-fecha="${x.fecha}" class="${BTN_CHIP} !py-1.5">${ic('flag')} Cargar resultado</button>` : ''}</div>
+              ${ui.cargarFecha === x.fecha ? `<div class="mt-2">${formResultadoFecha(x.fecha)}</div>` : ''}`
+              : `<p class="font-bold">${x.ganador === 'empate' ? '🤝' : '🏆'} ${esc(textoResultado(x))}</p>`}
               ${lineaGoleadores(x)}
               ${mejor(x.fecha) ? `<p class="text-xs text-amber-200 mt-0.5">⭐ Jugador del partido: <b>${esc(mejor(x.fecha))}</b></p>` : ''}
               ${equiposDelResultado(x)}
@@ -7445,7 +7451,7 @@ async function guardarResultado(ganador, goles = null, goleadores = null, fecha 
     // Con las reglas viejas de Firestore no se pueden guardar los suplentes: va sin ellos.
     catch (e) { if (e.code !== 'permission-denied') throw e; await F.setDoc(ref, base); }
   }, '🏁 Resultado guardado');
-  if (ok) { ui.corregirResultado = false; ui.sinGoles = false; render(); }
+  if (ok) { ui.corregirResultado = false; ui.sinGoles = false; ui.cargarFecha = null; render(); }
   return ok;
 }
 
@@ -8071,6 +8077,7 @@ const acciones = {
     return act(() => api('decidir', { gid: D.gid, id, aceptar: !!si }, urlGrupo()), si ? `✅ ${p?.usuario || ''} ya está en el grupo` : 'Pedido rechazado');
   },
   'cancelar-pedido': async ({ gid }) => { if (await confirmar('¿Cancelar el pedido para entrar?')) cancelarPedido(gid); },
+  'cargar-fecha': ({ fecha }) => { ui.cargarFecha = ui.cargarFecha === fecha ? null : fecha; render(); },
   'descartar-resultado': ({ fecha }) => { guardado.set(`${LS}sinResultado:${D.gid}`, [...descartadas(), fecha].slice(-10).join(',')); render(); },
   resultado: ({ ganador, fecha }) => guardarResultado(ganador, null, null, fecha),
   'sin-goles': () => { ui.sinGoles = true; render(); },
