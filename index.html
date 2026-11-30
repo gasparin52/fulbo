@@ -6289,14 +6289,22 @@ function tarjetaResultado() {
 function fechaSinResultado() {
   if (!puedeEditarEquipos() || !D.cargado.resultados || !D.cargado.mvps) return null;
   const actual = D.grupo.partido.fecha || hoyArg(), desde = Date.now() - 21 * DIA;
-  return D.mvps.find(m => m.id < actual && Date.parse(`${m.id}T12:00:00-03:00`) >= desde && !D.resultados.some(x => x.fecha === m.id)) || null;
+  // Solo la fecha anterior a la actual: las más viejas no se vuelven a pedir.
+  const m = D.mvps.find(m => m.id < actual);
+  if (!m || Date.parse(`${m.id}T12:00:00-03:00`) < desde || D.resultados.some(x => x.fecha === m.id)) return null;
+  return descartadas().includes(m.id) ? null : m;
 }
+// Las fechas que el admin decidió no cargar (en este celu).
+const descartadas = () => (guardado.get(`${LS}sinResultado:${D.gid}`) || '').split(',').filter(Boolean);
 function tarjetaResultadoPendiente() {
   const m = fechaSinResultado();
   if (!m) return '';
   const f = m.id;
   return card(`
-    <h2 class="text-lg font-bold">${ic('flag', 'text-amber-300')} ¿Cómo salió el del ${esc(fechaLinda(f))}?</h2>
+    <div class="flex items-start justify-between gap-2">
+      <h2 class="text-lg font-bold">${ic('flag', 'text-amber-300')} ¿Cómo salió el del ${esc(fechaLinda(f))}?</h2>
+      <button data-action="descartar-resultado" data-fecha="${f}" aria-label="No cargarlo" title="No cargarlo" class="${BTN_ICONO} !w-8 !h-8 shrink-0">${ic('x')}</button>
+    </div>
     <p class="text-xs text-slate-400 mt-0.5 mb-3">Ese partido quedó sin resultado. Cargalo ahora y lo ven todos.${m.equipos ? '' : ' Los equipos de ese día no quedaron guardados, así que va sin equipos.'}</p>
     ${conGoles() && !ui.sinGoles ? `
       <form data-form="resultado" class="space-y-3">
@@ -8063,6 +8071,7 @@ const acciones = {
     return act(() => api('decidir', { gid: D.gid, id, aceptar: !!si }, urlGrupo()), si ? `✅ ${p?.usuario || ''} ya está en el grupo` : 'Pedido rechazado');
   },
   'cancelar-pedido': async ({ gid }) => { if (await confirmar('¿Cancelar el pedido para entrar?')) cancelarPedido(gid); },
+  'descartar-resultado': ({ fecha }) => { guardado.set(`${LS}sinResultado:${D.gid}`, [...descartadas(), fecha].slice(-10).join(',')); render(); },
   resultado: ({ ganador, fecha }) => guardarResultado(ganador, null, null, fecha),
   'sin-goles': () => { ui.sinGoles = true; render(); },
   'admin-tab': ({ tab }) => { guardado.set(LS + 'adminTab', tab); render(); },
