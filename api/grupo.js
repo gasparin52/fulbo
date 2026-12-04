@@ -1,13 +1,14 @@
 // Función de Vercel para lo del grupo que no puede hacer el navegador solo:
 // - Votos secretos: cada voto lo guarda el servidor y recalcula los promedios en
 //   grupos/{gid}/calc/notas (lo leen todos). Los votos sueltos los ve solo quien votó.
-// - Entrar con el link: si el grupo pide aprobación, queda pendiente hasta que un admin
-//   lo acepte (grupos/{gid}/pendientes/{uid}); si no, entra directo.
+// - Entrar con el link: queda pendiente hasta que un admin lo acepte (grupos/{gid}/pendientes/{uid}).
+// - Expulsar: el admin lo saca con un motivo; al expulsado se le avisa (privado/{uid}.expulsiones)
+//   y puede pedir volver contando por qué.
 //
 // Usa la misma variable FIREBASE_SERVICE_ACCOUNT que las otras funciones.
 import { initializeApp, cert, getApps } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+import { getFirestore, FieldValue, FieldPath } from 'firebase-admin/firestore';
 import { getMessaging } from 'firebase-admin/messaging';
 import { getAppCheck } from 'firebase-admin/app-check';
 
@@ -116,7 +117,7 @@ async function unirse({ gid, codigo, previa }, uid) {
   const g = gs.data();
   const valido = previa ? g?.previa === previa : typeof codigo === 'string' && codigo === g?.codigo;
   if (!g || !valido) throw new ErrorApi(403, 'El link de invitación no es válido o ya lo cambiaron. Pedile uno nuevo al admin.');
-  if ((g.baneados || []).includes(uid)) throw new ErrorApi(403, 'No podés entrar a este grupo.');
+  if ((g.baneados || []).includes(uid)) throw new ErrorApi(403, 'Te expulsaron de este grupo. Si querés volver, pedilo desde el Inicio de Fulbo contando por qué.');
   const p = us.data();
   if (!p) throw new ErrorApi(400, 'Primero completá tu ficha');
   const grupo = { id: gid, nombre: g.nombre || '' };
@@ -139,7 +140,12 @@ async function decidir({ gid, id, aceptar }, uid) {
   const [ps, us] = await Promise.all([pref.get(), uref.get()]);
   if (!ps.exists) return { ok: true };
   const pendiente = (us.data()?.pendientes || []).filter(x => x.id === gid);
-  if (aceptar && us.exists && !(g.baneados || []).includes(id)) {
+  const baneado = (g.baneados || []).includes(id), vuelve = baneado && ps.data().volver === true;
+  if (aceptar && us.exists && (!baneado || vuelve)) {
+    if (vuelve) {
+      await gref.update({ baneados: FieldValue.arrayRemove(id) });
+      await db.doc(`privado/${id}`).update(new FieldPath('expulsiones', gid), FieldValue.delete()).catch(() => {});
+    }
     await db.doc(`grupos/${gid}/miembros/${id}`).set({ ...datosFicha(us.data()), codigo: g.codigo, unido: Date.now() });
     await uref.update({ grupos: FieldValue.arrayUnion({ id: gid, nombre: g.nombre || '' }), ...(pendiente.length ? { pendientes: FieldValue.arrayRemove(...pendiente) } : {}) });
   } else if (us.exists && pendiente.length) {
@@ -147,6 +153,55 @@ async function decidir({ gid, id, aceptar }, uid) {
   }
   await pref.delete();
   return { ok: true };
+}
+
+// ---- Expulsar y pedir volver ----
+const DIA = 864e5;
+const textoLibre = t => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+
+async function avisarA(gid, uid, titulo, texto) {
+  const tokens = (await db.doc(`grupos/${gid}/push/${uid}`).get()).data()?.tokens || [];
+  if (!tokens.length) return;
+  await getMessaging().sendEachForMulticast({ tokens, webpush: { data: { titulo, texto, link: 'https://fulbo5.com/', tag: 'expulsion' } } }).catch(e => console.error(e));
+}
+
+async function expulsar({ gid, id, motivo }, uid) {
+  const gref = db.doc(`grupos/${gid}`);
+  const g = (await gref.get()).data() || {};
+  if (!(g.admins || []).includes(uid)) throw new ErrorApi(403, 'Solo un admin puede expulsar');
+  if (typeof id !== 'string' || !id || id === uid) throw new ErrorApi(400, 'No te podés expulsar a vos mismo');
+  if (!(await esMiembro(gid, id))) throw new ErrorApi(400, 'Ese jugador ya no está en el grupo');
+  motivo = textoLibre(motivo);
+  await gref.update(
+    'anotados', FieldValue.arrayRemove(id), 'admins', FieldValue.arrayRemove(id), 'armadores', FieldValue.arrayRemove(id),
+    'publico', FieldValue.arrayRemove(id), 'baneados', FieldValue.arrayUnion(id), new FieldPath('solicitudes', id), FieldValue.delete(),
+  );
+  await db.doc(`grupos/${gid}/miembros/${id}`).delete();
+  const uref = db.doc(`usuarios/${id}`);
+  const grupos = (await uref.get()).data()?.grupos;
+  if (Array.isArray(grupos)) await uref.update({ grupos: grupos.filter(x => x?.id !== gid) });
+  await db.doc(`privado/${id}`).set({ expulsiones: { [gid]: { nombre: g.nombre || '', motivo, ts: Date.now() } } }, { merge: true });
+  await avisarA(gid, id, `🚫 Te expulsaron de ${g.nombre || 'un grupo'}`, motivo ? `Motivo: ${motivo}` : 'Si querés volver, pedilo desde el Inicio de Fulbo.');
+  await db.doc(`grupos/${gid}/push/${id}`).delete();  // no le llegan más avisos del grupo
+  await recalcular(gid);  // sus votos dejan de contar
+  return { ok: true };
+}
+
+async function pedirVolver({ gid, porque }, uid) {
+  const g = (await db.doc(`grupos/${gid}`).get()).data();
+  const pref = db.doc(`privado/${uid}`);
+  const ex = (await pref.get()).data()?.expulsiones?.[gid];
+  if (!g || !(g.baneados || []).includes(uid) || !ex) throw new ErrorApi(403, 'No podés pedir volver a este grupo');
+  porque = textoLibre(porque);
+  if (porque.length < 3) throw new ErrorApi(400, 'Contá por qué querés volver');
+  if (ex.pedido && Date.now() - ex.pedido < 7 * DIA) throw new ErrorApi(429, 'Ya pediste volver. Esperá la respuesta del admin (si te dicen que no, podés volver a pedirlo en una semana).');
+  const p = (await db.doc(`usuarios/${uid}`).get()).data();
+  if (!p) throw new ErrorApi(400, 'Primero completá tu ficha');
+  await db.doc(`grupos/${gid}/pendientes/${uid}`).set({ ...datosFicha(p), ts: Date.now(), volver: true, porque, motivo: ex.motivo || '' });
+  await pref.update(new FieldPath('expulsiones', gid, 'pedido'), Date.now());
+  await db.doc(`usuarios/${uid}`).update({ pendientes: FieldValue.arrayUnion({ id: gid, nombre: g.nombre || '' }) });
+  await avisarAdmins(gid, g, `🙋 ${p.usuario} pide volver`, `Lo habían expulsado de ${g.nombre}. Mirá por qué quiere volver y decidí desde la app.`);
+  return { ok: true, nombre: g.nombre || '' };
 }
 
 export default async function handler(req, res) {
@@ -170,6 +225,7 @@ export default async function handler(req, res) {
     const gid = String(body.gid || '');
     if (!/^[a-z0-9-]{3,40}$/i.test(gid)) throw new ErrorApi(400, 'Grupo inválido');
     if (body.accion === 'unirse') return res.status(200).json(await unirse(body, uid));
+    if (body.accion === 'volver') return res.status(200).json(await pedirVolver(body, uid));
     if (!(await esMiembro(gid, uid))) throw new ErrorApi(403, 'No sos del grupo');
     if (body.accion === 'votar') return res.status(200).json(await votar(body, uid));
     if (body.accion === 'recalcular') {
@@ -178,6 +234,7 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true });
     }
     if (body.accion === 'decidir') return res.status(200).json(await decidir(body, uid));
+    if (body.accion === 'expulsar') return res.status(200).json(await expulsar(body, uid));
     throw new ErrorApi(400, 'Acción desconocida');
   } catch (e) {
     if (!e.status) console.error(e);

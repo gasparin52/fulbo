@@ -981,7 +981,7 @@ function suscribirMisGrupos() {
     }, e => {
       console.error(e);
       D.misGrupos[gid] = null;
-      if (e.code === 'permission-denied') olvidarGrupo(gid, 'Ya no estás en uno de tus grupos');
+      if (e.code === 'permission-denied') olvidarGrupo(gid, D.privado?.expulsiones?.[gid] ? `🚫 Te expulsaron de ${D.privado.expulsiones[gid].nombre || 'un grupo'}` : 'Ya no estás en uno de tus grupos');
       render();
     });
   }
@@ -1010,7 +1010,7 @@ function elegirGrupo() {
     suscribirRehacer();
     render();
   }, e => {
-    if (e.code === 'permission-denied') olvidarGrupo(gid, 'Ya no sos parte de ese grupo');
+    if (e.code === 'permission-denied') olvidarGrupo(gid, D.privado?.expulsiones?.[gid] ? `🚫 Te expulsaron de ${D.privado.expulsiones[gid].nombre || 'ese grupo'}` : 'Ya no sos parte de ese grupo');
     else console.error(e);
   }));
   subsGrupo.push(F.onSnapshot(colMiembros(gid), qs => {
@@ -1682,6 +1682,14 @@ async function procesarInvitacion() {
 // Con el link se le pide al servidor entrar: si el grupo pide aprobación, queda pendiente
 // hasta que un admin lo acepte (api/grupo.js). El servidor agrega el grupo a mi ficha.
 async function unirse(gid, codigo) {
+  // Si me habían expulsado, el link no sirve: vuelve a aparecer el aviso en el Inicio para pedir volver.
+  if (D.privado?.expulsiones?.[gid]) {
+    guardado.set(`${LS}expulsion:${gid}`, null);
+    ui.volver = gid;
+    location.hash = '#/inicio';
+    toast('🚫 Te expulsaron de ese grupo. Si querés volver, contale al admin por qué');
+    return render();
+  }
   let r;
   if (!(await act(async () => { r = await api('unirse', { gid, codigo }, urlGrupo()); }))) return false;
   if (r.estado === 'miembro') { guardado.set(LS + 'gid', gid); toast('🎉 ¡Te uniste al grupo!'); }
@@ -3170,6 +3178,7 @@ function panelInicio() {
     ${tarjetaPrimerGrupo()}
     ${tarjetaHoy() || tarjetaProximo()}
     ${tarjetaValoracion()}
+    ${tarjetaExpulsiones()}
     ${tarjetaPedidos()}
     ${tarjetaMisGrupos()}
     ${tarjetaNovedades()}
@@ -3323,6 +3332,35 @@ function configPerfil() {
       </ul>`) : ''}
     ${tarjetaCuenta()}
     <button data-action="logout" class="${BTN} w-full inline-flex items-center justify-center gap-2 bg-slate-800 hover:bg-red-950 text-red-300">${ic('log-out')} Cerrar sesión</button>`;
+}
+
+// Grupos de los que me expulsaron (privado/{uid}.expulsiones, lo escribe el servidor): el motivo y pedir volver.
+function tarjetaExpulsiones() {
+  const ex = Object.entries(D.privado?.expulsiones || {}).filter(([gid, x]) => x?.ts && String(guardado.get(`${LS}expulsion:${gid}`)) !== String(x.ts));
+  if (!ex.length) return '';
+  const esperando = gid => (D.perfil.pendientes || []).some(g => g.id === gid);
+  return ex.map(([gid, x]) => card(`
+    <div class="flex items-start gap-3">
+      <span class="text-2xl leading-none">🚫</span>
+      <div class="flex-1 min-w-0">
+        <h2 class="font-bold">Te expulsaron de ${esc(x.nombre || 'un grupo')}</h2>
+        <p class="text-sm text-slate-300 mt-1">${x.motivo ? `<b>Motivo:</b> ${esc(x.motivo)}` : 'El admin no puso un motivo.'}</p>
+      </div>
+    </div>
+    ${esperando(gid) ? `<p class="text-sm text-amber-200 mt-3">${ic('hourglass')} Pediste volver. Esperá la respuesta del admin.</p>`
+      : ui.volver === gid ? `
+        <form data-form="volver" class="mt-3 space-y-2">
+          <input type="hidden" name="gid" value="${gid}">
+          <textarea name="porque" required minlength="3" maxlength="200" rows="3" placeholder="¿Por qué querés volver? Lo lee el admin." class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500"></textarea>
+          <div class="flex gap-2">
+            <button type="button" data-action="pedir-volver" data-gid="${gid}" class="${BTN_SEC} text-sm flex-1">Cancelar</button>
+            <button class="${BTN_OK} text-sm flex-1">Pedir volver</button>
+          </div>
+        </form>`
+      : `<div class="flex gap-2 mt-3">
+          <button data-action="pedir-volver" data-gid="${gid}" class="${BTN_SEC} text-sm flex-1">Pedir volver</button>
+          <button data-action="olvidar-expulsion" data-gid="${gid}" data-ts="${x.ts}" class="${BTN_SEC} text-sm flex-1">Entendido</button>
+        </div>`}`)).join('');
 }
 
 // Pedidos míos para entrar a grupos, esperando que un admin los acepte.
@@ -3624,7 +3662,7 @@ function vistaTerminos() {
       'No intentes romper la página, entrar a grupos o cuentas ajenas, ni sacar datos de otros usuarios.',
     ]],
     ['5. Los grupos', [
-      'Cada grupo lo manejan sus admins: ellos invitan, arman la fecha y pueden sacar o expulsar a quien no respete las reglas.',
+      'Cada grupo lo manejan sus admins: ellos invitan, arman la fecha y pueden sacar o expulsar a quien no respete las reglas. Al expulsado le llega el motivo, y si quiere volver se lo pide al admin contando por qué.',
       'Fulbo no organiza los partidos ni se hace cargo de lo que pasa en ellos (canchas, pagos, lesiones, peleas, horarios o suspensiones). Eso es entre los jugadores.',
     ]],
     ['6. Tu contenido', [
@@ -6457,7 +6495,9 @@ function tarjetaPendientes() {
       ${D.pendientes.map(p => `
         <li class="flex items-center gap-3 py-2">
           ${fotoLesion(p, avatar(p, 36))}
-          <span class="flex-1 min-w-0"><b class="block truncate">${esc(p.usuario)}</b><span class="text-xs text-slate-400">${pos(p).emoji} ${pos(p).label}${p.edad ? ` · ${p.edad} años` : ''}</span></span>
+          <span class="flex-1 min-w-0"><b class="block truncate">${esc(p.usuario)}</b><span class="text-xs text-slate-400">${pos(p).emoji} ${pos(p).label}${p.edad ? ` · ${p.edad} años` : ''}</span>
+            ${p.volver ? `<span class="block text-xs text-red-300 mt-1">🚫 Lo expulsaron${p.motivo ? `: ${esc(p.motivo)}` : ''}</span>
+            <span class="block text-xs text-slate-200 mt-0.5">Pide volver: “${esc(p.porque || '')}”</span>` : ''}</span>
           <button data-action="decidir" data-id="${p.id}" data-si="1" class="${BTN_OK} text-xs px-3 py-1.5">Aceptar</button>
           <button data-action="decidir" data-id="${p.id}" class="${BTN_SEC} text-xs px-3 py-1.5">Rechazar</button>
         </li>`).join('')}
@@ -7619,6 +7659,17 @@ function vistaFicha(id) {
           ? `<button data-action="borrar-invitado" data-id="${id}" class="${BTN} text-xs py-1.5 bg-red-950 hover:bg-red-900 text-red-200">Borrar invitado</button>`
           : `<button data-action="expulsar" data-id="${id}" class="${BTN} text-xs py-1.5 bg-red-950 hover:bg-red-900 text-red-200">Expulsar del grupo</button>`}
       </div>
+      ${ui.expulsando === id && !p.invitado ? `
+        <form data-form="expulsar" class="mt-3 rounded-xl border border-red-500/40 bg-red-950/30 p-3 space-y-2">
+          <input type="hidden" name="id" value="${id}">
+          <p class="font-bold text-red-200">¿Seguro que querés expulsar a ${esc(p.usuario)}?</p>
+          <p class="text-xs text-slate-400">Sale del grupo y no puede volver a entrar con el link. Le avisamos que lo expulsaste y por qué; si quiere volver, te lo tiene que pedir contando por qué.</p>
+          <textarea name="motivo" maxlength="200" rows="2" placeholder="Motivo (opcional). Ej: no paga la cancha, falta sin avisar…" class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-red-500"></textarea>
+          <div class="flex gap-2">
+            <button type="button" data-action="expulsar" data-id="${id}" class="${BTN_SEC} text-sm flex-1">Cancelar</button>
+            <button class="${BTN} text-sm flex-1 bg-red-600 hover:bg-red-500 text-white">Sí, expulsar</button>
+          </div>
+        </form>` : ''}
       <div class="mt-3 pt-3 border-t border-slate-800 text-sm space-y-2">
         ${rojas.map(f => `
           <div class="flex items-center gap-2">
@@ -8724,21 +8775,10 @@ const acciones = {
     if (!await confirmar(`¿Hacer admin a ${jugador(id)?.usuario}? Va a poder hacer todo lo que hacés vos.`, { si: 'Hacer admin' })) return;
     actualizarGrupo(s => { if (!s.admins.includes(id)) s.admins.push(id); }, 'Ahora es admin');
   },
-  expulsar: async ({ id }) => {
-    const p = jugador(id);
-    if (!p || !await confirmar(`¿Expulsar a ${p.usuario}? No va a poder volver a entrar con el link.`)) return;
-    const ok = await actualizarGrupo(s => {
-      s.anotados = s.anotados.filter(x => x !== id);
-      s.admins = s.admins.filter(x => x !== id);
-      s.armadores = s.armadores.filter(x => x !== id);
-      delete s.solicitudes[id];
-      if (!s.baneados.includes(id)) s.baneados.push(id);
-    });
-    if (ok && await act(() => F.deleteDoc(F.doc(colMiembros(D.gid), id)), `${p.usuario} fue expulsado`)) {
-      pedirRecalculo(D.gid, true);  // sus votos dejan de contar
-      location.hash = '';
-    }
-  },
+  // Abre (o cierra) la confirmación con el motivo, en la ficha del jugador.
+  expulsar: ({ id }) => { ui.expulsando = ui.expulsando === id ? null : id; render(); },
+  'pedir-volver': ({ gid }) => { ui.volver = ui.volver === gid ? null : gid; render(); },
+  'olvidar-expulsion': ({ gid, ts }) => { guardado.set(`${LS}expulsion:${gid}`, ts); render(); },
   administrar: ({ gid }) => { guardado.set(LS + 'gid', gid); elegirGrupo(); location.hash = '#/admin'; render(); },
   'cambiar-grupo': ({ gid }) => { guardado.set(LS + 'gid', gid); elegirGrupo(); location.hash = ''; render(); },
   'salir-grupo': async ({ gid }) => {
@@ -8846,6 +8886,21 @@ const cambios = {
 };
 
 const formularios = {
+  // El servidor lo saca del grupo, le avisa (con el motivo) y deja que pida volver.
+  expulsar: async f => {
+    const id = f.get('id'), p = jugador(id);
+    if (!p) return;
+    const ok = await act(() => api('expulsar', { gid: D.gid, id, motivo: f.get('motivo') }, urlGrupo()), `🚫 ${p.usuario} fue expulsado`);
+    if (ok) { ui.expulsando = null; location.hash = ''; }
+    return ok;
+  },
+  volver: async f => {
+    const gid = f.get('gid'), porque = String(f.get('porque') || '').trim();
+    if (porque.length < 3) return toast('Contá por qué querés volver');
+    const ok = await act(() => api('volver', { gid, porque }, urlGrupo()), '🙋 Listo, le avisamos al admin');
+    if (ok) { ui.volver = null; render(); }
+    return ok;
+  },
   'dato-edad': async f => {
     const edad = parseInt(f.get('edad'));
     if (!(edad >= 10 && edad <= 99)) return toast('Poné una edad entre 10 y 99');

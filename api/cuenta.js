@@ -114,7 +114,7 @@ async function mandarVerificacion(uid, email, mail, p, base) {
   await enviarMail(mail, 'Confirmá tu mail en Fulbo', plantilla('Confirmá tu mail',
     `Lo vamos a usar solo para que puedas recuperar tu cuenta <b>${usuarioDe(email)}</b> si te olvidás la contraseña. No lo ve nadie más.`,
     'Confirmar mail', `${base}#/verificar/${t}`));
-  await db.doc(`privado/${uid}`).set({ mail, verificado: false, envios, ts: Date.now() });
+  await db.doc(`privado/${uid}`).set({ mail, verificado: false, envios, ts: Date.now() }, { merge: true });
 }
 
 // Saca a alguien de un grupo (igual que en api/admin.js).
@@ -276,7 +276,7 @@ const ACCIONES = {
       throw e;
     }
     const mail = String(g.email || '').toLowerCase();
-    if (mailValido(mail)) await db.doc(`privado/${quien.uid}`).set({ mail, verificado: true, ts: Date.now() });
+    if (mailValido(mail)) await db.doc(`privado/${quien.uid}`).set({ mail, verificado: true, ts: Date.now() }, { merge: true });
     // Cambiar el mail le vence la sesión: le damos una entrada nueva para que siga sin cortes.
     return { ok: true, usuario, token: await auth.createCustomToken(quien.uid) };
   },
