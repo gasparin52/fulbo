@@ -1958,7 +1958,8 @@ function mensajeWsp() {
   }
   const no = noVan();
   if (no.length) L.push('', `🙅 *NO VAN:* ${no.map(x => `${x.j.usuario} (${CORTO_AVISO[x.t]})`).join(', ')}`);
-  if (D.grupo.equipos && !equiposDesactualizados(d)) L.push('', ...lineasEquipos());
+  // Los equipos van solo con la lista llena: con lugares libres todavía cambian (se copian desde Equipos).
+  if (D.grupo.equipos && !equiposDesactualizados(d) && d.titulares.length >= d.cupo) L.push('', ...lineasEquipos());
   L.push(...lineasTribuna());
   L.push('', `👉 Anotate acá: ${urlBase()}`);
   return L.join('\n');
@@ -3710,7 +3711,7 @@ function vistaReglas() {
       'Cada grupo puede jugar <b>fútbol 5, 6, 7, 8, 9 u 11</b> (u otra cantidad): lo elige el admin en <b>Modalidad</b>, y el cupo de titulares es el doble de los que juegan por equipo.',
       'Los primeros en anotarse hasta llenar el cupo son <b>titulares</b>. Los que llegan después quedan de <b>suplentes</b> (S1, S2…), en orden de llegada.',
       'Si no podés ir, tocá <b>Me bajo</b> lo antes posible: entra automáticamente el S1. <b>Bajarse avisando no cuenta como falta.</b>',
-      'Con <b>Copiar para WhatsApp</b> mandás la lista al grupo.',
+      'Con <b>Copiar para WhatsApp</b> mandás la lista al grupo. Cuando la lista está llena, también van los equipos.',
       'Arriba de todo está el <b>anuncio</b> del partido: cuántos faltan, cuándo y dónde. Con <b>Compartir</b> mandás el aviso con el link a WhatsApp o adonde quieras (también está en el Inicio).',
       'Si viene alguien sin la app, un admin toca <b>Agregar invitado</b> abajo de la lista: lo carga con nombre, posición y nivel, o lo anota con un toque si ya vino otras veces.',
       'Arriba aparecen los <b>avisos importantes</b>: si alguien se bajó, si faltan jugadores para hoy o mañana, o si el partido se <b>suspendió</b>. Todos quedan en la <b>' + ic('bell') + ' campanita</b> de arriba (el número rojo son los que no viste) y desde ahí activás las notificaciones al celu.',
