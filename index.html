@@ -674,7 +674,7 @@ function grupoConPrevia(pid) {
   if (gid) return gid;
   return ids.some(id => D.misGrupos[id] === undefined) ? undefined : null;
 }
-// Soy del grupo: entro y me anoto (una vez que carga el grupo, en anotarAlEntrar).
+// Soy del grupo: entro al partido y elijo yo qué hago (una vez que carga el grupo, en anotarAlEntrar).
 function entrarYAnotarme(gid) {
   if (ui.anotarAlEntrar === gid) return;
   ui.anotarAlEntrar = gid;
@@ -685,12 +685,20 @@ function entrarYAnotarme(gid) {
 function anotarAlEntrar() {
   if (!ui.anotarAlEntrar || ui.anotarAlEntrar !== D.gid || location.hash.startsWith('#/p/')) return;
   ui.anotarAlEntrar = null;
-  if (D.grupo.anotados.includes(miUid())) return toast('✅ Ya estás anotado');
   if (D.grupo.partido.suspendido) return toast('🚫 El partido está suspendido');
   if (!D.grupo.partido.fecha) return toast('Todavía no hay fecha para anotarse');
-  acciones.anotarme();
+  // No lo anoto solo: lo llevo a su tarjeta para que elija (jugar, tribuna, avisar que no va…).
+  const yaEsta = D.grupo.anotados.includes(miUid());
+  toast(yaEsta ? '✅ Ya estás anotado' : '👇 Elegí: ¿jugás, vas a la tribuna o no podés?');
+  setTimeout(() => {
+    const b = document.querySelector(yaEsta ? `[data-action="bajar"][data-id="${miUid()}"]` : '[data-action="anotarme"]');
+    if (!b) return;
+    b.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    b.classList.add('ring-4', 'ring-emerald-300/70');
+    setTimeout(() => b.classList.remove('ring-4', 'ring-emerald-300/70'), 2500);
+  }, 150);
 }
-// Pedir entrar desde la vista previa. Si el grupo no pide aprobación, entra y se anota.
+// Pedir entrar desde la vista previa. Si el grupo no pide aprobación, entra directo al partido.
 async function pedirUnirmePrevia(pid) {
   let r;
   if (!(await act(async () => { r = await api('unirse', { previa: pid }, urlGrupo()); }))) return;
@@ -3806,7 +3814,7 @@ function vistaReglas() {
       'También podés <b>entrar con Google</b>. Si ya tenías cuenta y tu mail de recuperación confirmado es el de Google, entrás a tu cuenta de siempre. Si no, la vinculás desde <b>Perfil → Configuración → Tu cuenta</b>.',
       '¿Te olvidaste la contraseña? En la pantalla de entrar tocá <b>¿Te olvidaste la contraseña?</b> y te mandamos un link a tu mail. Para eso tenés que tener el mail cargado y confirmado en <b>Tu cuenta</b>: sin mail no se puede recuperar.',
       'El grupo es privado: para entrar hace falta el link de invitación y que <b>un admin te acepte</b>.',
-      'El link muestra una <b>vista previa</b> del partido a cualquiera: nombre del grupo, día, hora, cancha y cuántos faltan. Nunca quiénes juegan. Desde ahí se toca <b>Solicitar unirme</b> (si no tenés cuenta, la creás y volvés al mismo partido con la solicitud enviada). Si ya sos del grupo, el link te anota directo.',
+      'El link muestra una <b>vista previa</b> del partido a cualquiera: nombre del grupo, día, hora, cancha y cuántos faltan. Nunca quiénes juegan. Desde ahí se toca <b>Solicitar unirme</b> (si no tenés cuenta, la creás y volvés al mismo partido con la solicitud enviada). Si ya sos del grupo, el link te lleva directo al partido y elegís: anotarte, ir a la tribuna o avisar que no vas.',
       'A los admins les aparece un globito rojo con las <b>solicitudes pendientes</b>, en el Inicio y arriba del partido.',
       'En <b>Inicio</b> ves el partido de hoy (o el próximo) y tus grupos; tocá uno para entrar y volvé con la flecha de arriba. En <b>Calendario</b> ves las fechas de todos tus grupos por mes o semana, si se te pisan dos horarios, y las podés <b>agendar</b> en el calendario del celu.',
     ])}
@@ -7859,7 +7867,7 @@ function renderVistas() {
   if (location.hash === '#/privacidad') return pintar(el, vistaPrivacidad());
   const link = location.hash.match(/^#\/(clave|verificar)\/([A-Za-z0-9_-]+)$/);
   if (link) return pintar(el, link[1] === 'clave' ? vistaNuevaClave(link[2]) : vistaVerificar(link[2]));
-  // Link del partido: sin cuenta se ve la vista previa; con cuenta, si sos del grupo te anotás directo.
+  // Link del partido: sin cuenta se ve la vista previa; con cuenta, si sos del grupo entrás al partido y elegís qué hacer.
   const pv = location.hash.match(/^#\/p\/([a-z0-9]{16,40})$/);
   if (pv && !D.user) return pintar(el, vistaPrevia(pv[1]));
   if (!D.user && verPortada()) return pintar(el, vistaPortada()), animarPortada();
@@ -9014,7 +9022,7 @@ const formularios = {
     actualizarGrupo(s => { s.arbitro = { id: id || null, nombre }; }, `🟨 Dirige ${nombre}`);
   },
   unirse: f => {
-    // Link del partido (#/p/…): abre la vista previa, donde se pide entrar (o se anota, si ya es del grupo).
+    // Link del partido (#/p/…): abre la vista previa, donde se pide entrar (o entra al partido, si ya es del grupo).
     const pv = f.get('link').match(/#\/p\/([a-z0-9]{16,40})/);
     if (pv) { location.hash = '#/p/' + pv[1]; return true; }
     const m = f.get('link').match(/unirse\/([^/\s]+)\/([^/\s#?]+)/);
