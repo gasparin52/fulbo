@@ -7710,7 +7710,7 @@ function panelAdmin(d) {
     </div>
 
     <h3 class="font-semibold text-sm text-slate-300 mt-6">Jugadores y puntajes</h3>
-    <p class="text-xs text-slate-500 mb-2">Para equilibrar se usa el promedio de votos (★). Si alguien no tiene votos, se usa el nivel que elijas acá (por defecto ${NIVEL_DEFAULT}). Los niveles solo los ven los admins.</p>
+    <p class="text-xs text-slate-500 mb-2">Para equilibrar se usa el promedio de votos (★). A los que todavía no tienen votos les ponés un nivel acá (por defecto ${NIVEL_DEFAULT}); cuando los votan, pasa a contar el promedio. Los niveles solo los ven los admins.</p>
     <ul class="divide-y divide-slate-800">
       ${filas.map(j => {
         const r = resumen(j.id);
@@ -7719,24 +7719,13 @@ function panelAdmin(d) {
             ${fotoLesion(j, avatar(j, 28))}
             <span class="flex-1 min-w-[7rem] font-medium truncate">${esc(j.usuario)}${j.invitado ? ' <span class="text-xs text-slate-500">(invitado)</span>' : ''}${D.grupo.admins.includes(j.id) ? ' <span class="text-xs text-sky-300">admin</span>' : esArmador(j.id) ? ' <span class="text-xs text-amber-300">' + ic('wrench') + ' armador</span>' : ''}</span>
             <span class="text-xs ${r.n ? 'text-emerald-300' : 'text-slate-500'}" title="Promedio de votos">${r.n ? `★ ${r.general.toFixed(1)} (${r.n})` : 'sin votos'}</span>
-            <span title="Nivel si no tiene votos">${stepper(nivelDe(j.id), `data-action="nivel" data-id="${j.id}"`)}</span>
-            <button data-action="toggle-anotado" data-id="${j.id}" class="rounded-lg px-2 py-1.5 text-xs font-semibold ${anotados.has(j.id) ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'}">${anotados.has(j.id) ? 'Anotado' : 'Anotar'}</button>
+            ${r.n ? '' : `<span title="Nivel mientras no tenga votos">${stepper(nivelDe(j.id), `data-action="nivel" data-id="${j.id}"`)}</span>`}
             ${j.invitado ? `<button data-action="borrar-invitado" data-id="${j.id}" title="Borrar invitado" class="rounded-lg px-2 py-1.5 hover:bg-red-950">${ic('trash-2')}</button>` : ''}
           </li>`;
       }).join('')}
     </ul>
 
-    <form data-form="invitado" class="mt-5 space-y-2 rounded-xl border border-slate-800 p-3">
-      <h3 class="font-semibold text-sm text-slate-300">${ic('plus')} Anotar invitado sin cuenta</h3>
-      <input id="i-nombre" name="nombre" required maxlength="20" placeholder="Nombre" class="${INPUT}">
-      ${selectorPos('i-pos')}
-      <div class="flex items-center justify-between gap-3">
-        <span class="text-sm text-slate-400">Nivel</span>
-        <input type="hidden" id="i-nivel" name="nivel" value="${NIVEL_DEFAULT}" data-out="i-nivel-out">
-        ${stepper(NIVEL_DEFAULT, 'data-action="paso" data-target="i-nivel"', 'i-nivel-out')}
-      </div>
-      <button class="${BTN_OK} w-full">+ Anotar invitado</button>
-    </form>
+    <p class="text-xs text-slate-500 mt-3">Para anotar a alguien (del grupo o un invitado sin la app), usá <b>Anotar a alguien</b> abajo de la lista del partido.</p>
     <p class="text-xs text-slate-500 mt-2">Para expulsar a alguien o hacerlo admin, entrá a su ficha.</p>
   `);
 }
