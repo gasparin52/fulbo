@@ -848,6 +848,20 @@ function msgError(e) {
   }[c] || 'Algo salió mal' + (c ? ` (${c})` : '');
 }
 
+// Sesión que ya no sirve (por ejemplo, se cambió el mail interno de la cuenta): no hay forma de
+// arreglarla desde acá, así que se cierra y se pide entrar de nuevo en vez de fallar en cada botón.
+const SESION_MUERTA = ['auth/user-token-expired', 'auth/invalid-user-token', 'auth/user-disabled', 'auth/user-not-found'];
+let cerrandoSesion = false;
+function sesionMuerta(e) {
+  if (!SESION_MUERTA.includes(e?.code) || !auth.currentUser) return false;
+  if (!cerrandoSesion) {
+    cerrandoSesion = true;
+    A.signOut(auth).finally(() => { cerrandoSesion = false; setTimeout(() => toast('Tu sesión se venció: entrá de nuevo'), 50); });
+  }
+  return true;
+}
+addEventListener('unhandledrejection', ev => sesionMuerta(ev.reason));
+
 async function act(fn, okMsg) {
   try {
     await fn();
@@ -855,6 +869,7 @@ async function act(fn, okMsg) {
     return true;
   } catch (e) {
     console.error(e);
+    if (sesionMuerta(e)) return false;
     toast('❌ ' + (e.mensaje || msgError(e)));
     return false;
   }
@@ -915,7 +930,9 @@ A.onAuthStateChanged(auth, user => {
       elegirGrupo();
       procesarInvitacion();
       render();
-    }, e => { console.error(e); toast('❌ ' + msgError(e)); }));
+    }, e => { console.error(e); if (!sesionMuerta(e)) toast('❌ ' + msgError(e)); }));
+    // Si la sesión guardada ya no sirve, se nota acá al toque (y no al tocar Guardar).
+    user.getIdToken(true).catch(sesionMuerta);
     // Mail de recuperación: lo ve solo uno mismo (privado/{uid}).
     subsUser.push(F.onSnapshot(F.doc(db, 'privado', user.uid), s => {
       D.privado = s.exists() ? s.data() : null;
