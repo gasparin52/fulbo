@@ -2696,7 +2696,7 @@ async function chequearGoogle(user) {
     if (auth.currentUser?.uid !== user.uid) return;
     if (r.token) {
       D.google = null;
-      toast(`🔗 Encontramos tu cuenta ${r.usuario}: desde ahora también entrás con Google`);
+      if (!r.arreglado) toast(`🔗 Encontramos tu cuenta ${r.usuario}: desde ahora también entrás con Google`);
       return A.signInWithCustomToken(auth, r.token);
     }
     if (r.arreglado || r.listo) {
@@ -8898,9 +8898,10 @@ const formularios = {
     if (esInsulto(usuario.replace(/[_.]/g, ' '))) return toast(MSJ_INSULTO);
     if (CONFIG.publico && !f.get('acepto')) return toast('Tenés que aceptar los términos y la privacidad');
     const ok = await act(async () => {
-      await api('google-usuario', { usuario }, urlCuenta());
-      await D.user.getIdToken(true);
-      await D.user.reload();
+      // Al cambiarle el mail interno se le vence la sesión: entra de nuevo con el pase que manda el servidor.
+      const r = await api('google-usuario', { usuario }, urlCuenta());
+      if (r.token) await A.signInWithCustomToken(auth, r.token);
+      else { await D.user.getIdToken(true); await D.user.reload(); }
     });
     if (ok) { D.google = null; evento('sign_up', { method: 'google' }); render(); }
     return ok;

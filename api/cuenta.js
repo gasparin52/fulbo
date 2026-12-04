@@ -237,7 +237,11 @@ const ACCIONES = {
     const perfil = (await db.doc(`usuarios/${quien.uid}`).get()).data();
     if (perfil?.usuario) {
       const email = `${String(perfil.usuario).toLowerCase()}@${DOMINIO}`;
-      if (u.email !== email) await auth.updateUser(quien.uid, { email });
+      // Cambiar el mail le vence la sesión: le damos una entrada nueva para que siga sin cortes.
+      if (u.email !== email) {
+        await auth.updateUser(quien.uid, { email });
+        return { arreglado: true, token: await auth.createCustomToken(quien.uid) };
+      }
       return { arreglado: true };
     }
     if ((u.email || '').endsWith('@' + DOMINIO)) return { listo: true };
@@ -273,7 +277,8 @@ const ACCIONES = {
     }
     const mail = String(g.email || '').toLowerCase();
     if (mailValido(mail)) await db.doc(`privado/${quien.uid}`).set({ mail, verificado: true, ts: Date.now() });
-    return { ok: true, usuario };
+    // Cambiar el mail le vence la sesión: le damos una entrada nueva para que siga sin cortes.
+    return { ok: true, usuario, token: await auth.createCustomToken(quien.uid) };
   },
 
   // Borra la cuenta propia. Pide haber puesto la contraseña hace menos de 5 minutos.
