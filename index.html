@@ -3713,7 +3713,7 @@ function vistaReglas() {
       'Si no podés ir, tocá <b>Me bajo</b> lo antes posible: entra automáticamente el S1. <b>Bajarse avisando no cuenta como falta.</b>',
       'Con <b>Copiar para WhatsApp</b> mandás la lista al grupo. Cuando la lista está llena, también van los equipos.',
       'Arriba de todo está el <b>anuncio</b> del partido: cuántos faltan, cuándo y dónde. Con <b>Compartir</b> mandás el aviso con el link a WhatsApp o adonde quieras (también está en el Inicio).',
-      'Si viene alguien sin la app, un admin toca <b>Agregar invitado</b> abajo de la lista: lo carga con nombre, posición y nivel, o lo anota con un toque si ya vino otras veces.',
+      'Un admin puede anotar a otros con <b>Anotar a alguien</b> abajo de la lista: a uno del grupo con un toque, o a un invitado sin la app (con nombre, posición y nivel, o con un toque si ya vino otras veces).',
       'Arriba aparecen los <b>avisos importantes</b>: si alguien se bajó, si faltan jugadores para hoy o mañana, o si el partido se <b>suspendió</b>. Todos quedan en la <b>' + ic('bell') + ' campanita</b> de arriba (el número rojo son los que no viste) y desde ahí activás las notificaciones al celu.',
       'Podés <b>instalar Fulbo como app</b> (mirá la guía de arriba).',
       'Si el admin cargó la ciudad, arriba ves el <b>pronóstico del clima</b> para la hora del partido (aparece cuando faltan 16 días o menos).',
@@ -4070,24 +4070,31 @@ function lista(d) {
       </div>` : ''}
     ${esAdmin() ? `
       <div class="grid ${D.grupo.anotados.length && !listaBloqueada() ? 'grid-cols-2' : 'grid-cols-1'} gap-2 mt-4">
-        ${listaBloqueada() ? '' : `<button data-action="nuevo-invitado" class="${BTN_SEC} text-sm inline-flex items-center justify-center gap-2">${ic('user-plus')} Agregar invitado</button>`}
+        ${listaBloqueada() ? '' : `<button data-action="nuevo-invitado" class="${BTN_SEC} text-sm inline-flex items-center justify-center gap-2">${ic('user-plus')} Anotar a alguien</button>`}
         ${D.grupo.anotados.length ? `<button data-action="reemplazar" class="${BTN_SEC} text-sm inline-flex items-center justify-center gap-2">${ICONO_REEMPLAZAR} Reemplazar a alguien</button>` : ''}
       </div>` : ''}
   `);
 }
 
-// Anotar a alguien sin cuenta desde la lista (los admins): uno nuevo, o uno que ya vino otras veces.
+// Anotar a alguien desde la lista (los admins): uno del grupo, o uno sin cuenta (nuevo o que ya vino otras veces).
 function modalInvitado() {
   const anotados = new Set(D.grupo.anotados);
+  const delGrupo = Object.values(D.miembros || {}).filter(m => m?.id && !anotados.has(m.id))
+    .sort((a, b) => a.usuario.localeCompare(b.usuario));
+  const chipAnotar = (p, accion) => `<button data-action="${accion}" data-id="${p.id}" class="inline-flex items-center gap-1.5 rounded-full bg-slate-800 hover:bg-emerald-500/20 hover:text-emerald-200 pl-1 pr-3 py-1 text-sm transition">${avatar(p, 22)} ${esc(p.usuario)} <span class="text-emerald-400">+</span></button>`;
   const deAntes = Object.keys(D.grupo.invitados).filter(id => !anotados.has(id)).map(jugador).filter(Boolean)
     .sort((a, b) => a.usuario.localeCompare(b.usuario));
   return modal(`
-    <h2 class="text-xl font-black">${ic('user-plus', 'text-emerald-400')} Agregar invitado</h2>
-    <p class="text-sm text-slate-400 mt-1">Alguien que juega sin tener la app. Queda anotado al final de la lista.</p>
+    <h2 class="text-xl font-black">${ic('user-plus', 'text-emerald-400')} Anotar a alguien</h2>
+    <p class="text-sm text-slate-400 mt-1">Queda anotado al final de la lista.</p>
+    ${delGrupo.length ? `
+      <p class="text-xs font-bold uppercase tracking-wider text-slate-500 mt-4 mb-2">Del grupo</p>
+      <div class="flex flex-wrap gap-2">${delGrupo.map(p => chipAnotar(p, 'anotar-miembro')).join('')}</div>` : ''}
+    <p class="text-xs font-bold uppercase tracking-wider text-sky-300/80 mt-5">Invitado sin la app</p>
     ${deAntes.length ? `
       <p class="text-xs font-bold uppercase tracking-wider text-slate-500 mt-4 mb-2">Vinieron otras veces</p>
       <div class="flex flex-wrap gap-2">
-        ${deAntes.map(p => `<button data-action="anotar-invitado" data-id="${p.id}" class="inline-flex items-center gap-1.5 rounded-full bg-slate-800 hover:bg-emerald-500/20 hover:text-emerald-200 pl-1 pr-3 py-1 text-sm transition">${avatar(p, 22)} ${esc(p.usuario)} <span class="text-emerald-400">+</span></button>`).join('')}
+        ${deAntes.map(p => chipAnotar(p, 'anotar-invitado')).join('')}
       </div>
       <p class="text-xs font-bold uppercase tracking-wider text-slate-500 mt-4">Uno nuevo</p>` : ''}
     <form data-form="invitado" class="space-y-2 mt-3">
@@ -8711,6 +8718,16 @@ const acciones = {
   'anotar-invitado': ({ id }) => {
     ui.modal = null;
     actualizarGrupo(s => { if (s.invitados[id] && !s.anotados.includes(id)) s.anotados.push(id); }, `${jugador(id)?.usuario || 'Invitado'} anotado`);
+  },
+  // Un admin anota a alguien del grupo (por ejemplo, si le avisó por WhatsApp).
+  'anotar-miembro': ({ id }) => {
+    if (listaBloqueada()) return toast('El partido ya empezó: la lista está cerrada');
+    ui.modal = null;
+    actualizarGrupo(s => {
+      if (!s.anotados.includes(id)) s.anotados.push(id);
+      s.publico = s.publico.filter(x => x !== id);
+      if (avisoDe(id, s)?.startsWith('no-')) delete s.estados[id];
+    }, `⚽ ${jugador(id)?.usuario || 'Jugador'} anotado`);
   },
   'toggle-anotado': ({ id }) => actualizarGrupo(s => {
     s.anotados = s.anotados.includes(id) ? s.anotados.filter(x => x !== id) : [...s.anotados, id];
