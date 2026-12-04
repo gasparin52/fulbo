@@ -319,7 +319,8 @@ const normGrupo = d => {
   const g = { nombre: '', admins: [], armadores: [], codigo: '', baneados: [], ...datosGrupoIniciales(), ...(d || {}) };
   g.partido = { ...datosGrupoIniciales().partido, ...g.partido };
   g.publico = g.publico || [];  // uids de los que van a mirar (no juegan)
-  g.estados = g.estados || {};  // (no confundir con "avisos", que es la campanita) {uid: {f: fecha, t: 'tarde' | 'tocado' | 'no-…'}}: vale solo para esa fecha
+  g.estados = g.estados || {};
+  g.suspendidos = g.suspendidos || {};  // uid -> { n, motivo, ts, vistas: [fechas] } (ver suspension())  // (no confundir con "avisos", que es la campanita) {uid: {f: fecha, t: 'tarde' | 'tocado' | 'no-…'}}: vale solo para esa fecha
   return g;
 };
 
@@ -1434,6 +1435,38 @@ async function buscarCiudad(texto) {
 const fechasDespues = (f, id) => D.mvps.filter(m => m.id > f.fecha && (m.anotados || m.candidatos || []).includes(id)).length;
 const rojasDe = id => D.faltas.filter(f => f.target === id && fechasDespues(f, id) < 2);
 // La fecha en curso no cuenta para levantar el castigo: dura hasta que se pasa a la próxima.
+// Suspensión: no puede anotarse durante n fechas del partido (partido.fecha). "vistas" son las fechas que ya
+// le tocaron; la que está en curso cuando lo suspenden ya cuenta. Las va sumando la app de un admin.
+function suspension(id, g = D.grupo) {
+  const x = g?.suspendidos?.[id];
+  if (!x) return null;
+  const cur = g.partido?.fecha || '', vistas = x.vistas || [];
+  const enEsta = !!cur && vistas.includes(cur);
+  if (!enEsta && vistas.length >= x.n) return null;
+  // "salvo": el partido que ya estaba en juego cuando lo suspendieron (no cuenta).
+  return { ...x, quedan: x.n - vistas.length + (enEsta ? 1 : 0), prox: !!cur && cur === x.salvo };
+}
+const textoQuedan = x => x.prox ? `Empieza en el próximo partido y dura ${x.quedan === 1 ? '1 fecha' : `${x.quedan} fechas`}`
+  : x.quedan === 1 ? 'Esta es la última fecha' : `Quedan ${x.quedan} fechas, contando esta`;
+let suspensionesVistas = null;
+function asegurarSuspensiones() {
+  if (!esAdmin() || !D.grupo) return;
+  const cur = D.grupo.partido.fecha || '', sus = D.grupo.suspendidos;
+  const clave = `${D.gid}/${cur}/${JSON.stringify(sus)}`;
+  if (suspensionesVistas === clave) return;
+  suspensionesVistas = clave;
+  const cambia = id => !suspension(id) || (cur && cur !== sus[id].salvo && !sus[id].vistas?.includes(cur) && (sus[id].vistas || []).length < sus[id].n);
+  if (!Object.keys(sus).some(cambia)) return;
+  actualizarGrupo(g => {
+    const c = g.partido?.fecha || '';
+    for (const id of Object.keys(g.suspendidos || {})) {
+      const x = g.suspendidos[id], vistas = x.vistas || [];
+      if (!suspension(id, g)) delete g.suspendidos[id];
+      else if (c && c !== x.salvo && !vistas.includes(c) && vistas.length < x.n) x.vistas = [...vistas, c];
+    }
+  });
+}
+
 const castigado = id => {
   const actual = D.grupo?.partido.fecha;
   return rojasDe(id).some(f => actual !== f.fecha
@@ -3662,7 +3695,7 @@ function vistaTerminos() {
       'No intentes romper la página, entrar a grupos o cuentas ajenas, ni sacar datos de otros usuarios.',
     ]],
     ['5. Los grupos', [
-      'Cada grupo lo manejan sus admins: ellos invitan, arman la fecha y pueden sacar o expulsar a quien no respete las reglas. Al expulsado le llega el motivo, y si quiere volver se lo pide al admin contando por qué.',
+      'Cada grupo lo manejan sus admins: ellos invitan, arman la fecha y pueden sacar o expulsar a quien no respete las reglas. Al expulsado le llega el motivo, y si quiere volver se lo pide al admin contando por qué. También pueden <b>suspender</b> a alguien de 1 a 4 fechas: sigue en el grupo, pero no puede anotarse hasta que se cumplan.',
       'Fulbo no organiza los partidos ni se hace cargo de lo que pasa en ellos (canchas, pagos, lesiones, peleas, horarios o suspensiones). Eso es entre los jugadores.',
     ]],
     ['6. Tu contenido', [
@@ -4060,6 +4093,10 @@ function miEstado(d) {
       ? `<p class="mt-3 text-xs text-slate-400">${fasePartido() === 'enjuego' ? '⚽ El partido está en juego' : '🏁 El partido terminó'}: la lista está cerrada.</p>`
       : anotado
       ? `<button data-action="bajar" data-id="${uid}" class="${BTN} w-full mt-3 bg-slate-800 hover:bg-red-950 text-red-300 border border-red-900/50">Me bajo 😢</button>`
+      : suspension(uid) ? `<div class="mt-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-sm">
+          <b class="text-amber-200">⛔ Estás suspendido: no podés anotarte</b>
+          <span class="block text-slate-300 mt-0.5">${textoQuedan(suspension(uid))}.${suspension(uid).motivo ? ` Motivo: ${esc(suspension(uid).motivo)}` : ''}</span>
+        </div>${tribuna || ''}`
       : `<button data-action="anotarme" class="${BTN_OK} w-full mt-3 text-lg">⚽ ¡Me anoto!${lleno ? ' <span class="text-sm font-medium">(entrás de suplente)</span>' : ''}</button>${tribuna || ''}`}
     ${avisos}
   `);
@@ -4119,7 +4156,7 @@ function modalInvitado() {
   const anotados = new Set(D.grupo.anotados);
   const delGrupo = Object.values(D.miembros || {}).filter(m => m?.id && !anotados.has(m.id))
     .sort((a, b) => a.usuario.localeCompare(b.usuario));
-  const chipAnotar = (p, accion) => `<button data-action="${accion}" data-id="${p.id}" class="inline-flex items-center gap-1.5 rounded-full bg-slate-800 hover:bg-emerald-500/20 hover:text-emerald-200 pl-1 pr-3 py-1 text-sm transition">${avatar(p, 22)} ${esc(p.usuario)} <span class="text-emerald-400">+</span></button>`;
+  const chipAnotar = (p, accion) => `<button data-action="${accion}" data-id="${p.id}" class="inline-flex items-center gap-1.5 rounded-full bg-slate-800 hover:bg-emerald-500/20 hover:text-emerald-200 pl-1 pr-3 py-1 text-sm transition">${avatar(p, 22)} ${esc(p.usuario)}${suspension(p.id) ? ' <span title="Suspendido">⛔</span>' : ''} <span class="text-emerald-400">+</span></button>`;
   const deAntes = Object.keys(D.grupo.invitados).filter(id => !anotados.has(id)).map(jugador).filter(Boolean)
     .sort((a, b) => a.usuario.localeCompare(b.usuario));
   return modal(`
@@ -7657,8 +7694,28 @@ function vistaFicha(id) {
         ${admin || p.invitado ? '' : `<button data-action="hacer-admin" data-id="${id}" class="${BTN_SEC} text-xs py-1.5">Hacer admin</button>`}
         ${p.invitado
           ? `<button data-action="borrar-invitado" data-id="${id}" class="${BTN} text-xs py-1.5 bg-red-950 hover:bg-red-900 text-red-200">Borrar invitado</button>`
-          : `<button data-action="expulsar" data-id="${id}" class="${BTN} text-xs py-1.5 bg-red-950 hover:bg-red-900 text-red-200">Expulsar del grupo</button>`}
+          : `${suspension(id) ? '' : `<button data-action="suspender" data-id="${id}" class="${BTN} text-xs py-1.5 bg-amber-950 hover:bg-amber-900 text-amber-200">⛔ Suspender</button>`}
+            <button data-action="expulsar" data-id="${id}" class="${BTN} text-xs py-1.5 bg-red-950 hover:bg-red-900 text-red-200">Expulsar del grupo</button>`}
       </div>
+      ${suspension(id) ? `
+        <div class="mt-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 flex flex-wrap items-center gap-2 text-sm">
+          <span class="flex-1 min-w-[10rem]"><b class="text-amber-200">⛔ Suspendido</b> · ${textoQuedan(suspension(id)).toLowerCase()}${suspension(id).motivo ? `<span class="block text-xs text-slate-300 mt-0.5">Motivo: ${esc(suspension(id).motivo)}</span>` : ''}</span>
+          <button data-action="levantar-suspension" data-id="${id}" class="${BTN_SEC} text-xs py-1.5">Levantar suspensión</button>
+        </div>`
+      : ui.suspendiendo === id && !p.invitado ? `
+        <form data-form="suspender" class="mt-3 rounded-xl border border-amber-500/40 bg-amber-950/30 p-3 space-y-2">
+          <input type="hidden" name="id" value="${id}">
+          <p class="font-bold text-amber-200">¿Por cuántas fechas suspendés a ${esc(p.usuario)}?</p>
+          <p class="text-xs text-slate-400">Sigue en el grupo y ve todo, pero no puede anotarse. Si ya estaba anotado, sale de la lista. ${listaBloqueada() ? 'Este partido ya empezó, así que cuenta desde el próximo.' : 'Este partido ya cuenta como una.'}</p>
+          <div class="grid grid-cols-4 gap-2">
+            ${[1, 2, 3, 4].map(n => `<label class="cursor-pointer"><input type="radio" name="n" value="${n}" ${n === 1 ? 'checked' : ''} class="peer sr-only"><span class="block text-center rounded-xl py-2 font-bold bg-slate-800 peer-checked:bg-amber-500 peer-checked:text-slate-950">${n}</span></label>`).join('')}
+          </div>
+          <textarea name="motivo" maxlength="200" rows="2" placeholder="Motivo (opcional). Lo ve él." class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500"></textarea>
+          <div class="flex gap-2">
+            <button type="button" data-action="suspender" data-id="${id}" class="${BTN_SEC} text-sm flex-1">Cancelar</button>
+            <button class="${BTN} text-sm flex-1 bg-amber-500 hover:bg-amber-400 text-slate-950">Suspender</button>
+          </div>
+        </form>` : ''}
       ${ui.expulsando === id && !p.invitado ? `
         <form data-form="expulsar" class="mt-3 rounded-xl border border-red-500/40 bg-red-950/30 p-3 space-y-2">
           <input type="hidden" name="id" value="${id}">
@@ -7895,6 +7952,7 @@ function render() {
     asegurarSuplentesMvp();
     asegurarAvisoMvp();
     asegurarEquipos();
+    asegurarSuspensiones();
     asegurarPedidoUnico();
     asegurarLimiteCupo();
     cuidarPrevia();
@@ -8089,7 +8147,7 @@ const acciones = {
     copiar(`🏆 *JUGADOR DEL PARTIDO* (${fechaLinda(m.id)})\n${r.ganadores.length > 1 ? `🤝 Empate: ${nombres}, con ${r.max} votos cada uno (votaron ${r.total})` : `👑 ${nombres}, con ${r.max} de ${r.total} votos`}`);
   },
   logout: () => A.signOut(auth),
-  anotarme: () => listaBloqueada() ? toast('El partido ya empezó: la lista está cerrada') : actualizarGrupo(s => {
+  anotarme: () => listaBloqueada() ? toast('El partido ya empezó: la lista está cerrada') : suspension(miUid()) ? toast('⛔ Estás suspendido: no podés anotarte') : actualizarGrupo(s => {
     if (!s.anotados.includes(miUid())) s.anotados.push(miUid());
     s.publico = s.publico.filter(x => x !== miUid());  // si juega, ya no es público
     if (avisoDe(miUid(), s)?.startsWith('no-')) delete s.estados[miUid()];  // si había dicho que no iba, ya no
@@ -8776,7 +8834,12 @@ const acciones = {
     actualizarGrupo(s => { if (!s.admins.includes(id)) s.admins.push(id); }, 'Ahora es admin');
   },
   // Abre (o cierra) la confirmación con el motivo, en la ficha del jugador.
-  expulsar: ({ id }) => { ui.expulsando = ui.expulsando === id ? null : id; render(); },
+  expulsar: ({ id }) => { ui.expulsando = ui.expulsando === id ? null : id; ui.suspendiendo = null; render(); },
+  suspender: ({ id }) => { ui.suspendiendo = ui.suspendiendo === id ? null : id; ui.expulsando = null; render(); },
+  'levantar-suspension': async ({ id }) => {
+    if (!await confirmar(`¿Levantar la suspensión de ${jugador(id)?.usuario || 'este jugador'}? Va a poder anotarse de nuevo.`, { si: 'Levantar' })) return;
+    actualizarGrupo(s => { delete s.suspendidos[id]; }, 'Suspensión levantada');
+  },
   'pedir-volver': ({ gid }) => { ui.volver = ui.volver === gid ? null : gid; render(); },
   'olvidar-expulsion': ({ gid, ts }) => { guardado.set(`${LS}expulsion:${gid}`, ts); render(); },
   administrar: ({ gid }) => { guardado.set(LS + 'gid', gid); elegirGrupo(); location.hash = '#/admin'; render(); },
@@ -8886,6 +8949,17 @@ const cambios = {
 };
 
 const formularios = {
+  suspender: f => {
+    const id = f.get('id'), n = Math.max(1, Math.min(4, parseInt(f.get('n')) || 1)), p = jugador(id);
+    if (!p) return;
+    const motivo = String(f.get('motivo') || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    const cur = D.grupo.partido.fecha || '', ya = cur && !listaBloqueada();
+    return actualizarGrupo(s => {
+      s.suspendidos[id] = { n, motivo, ts: Date.now(), por: miUid(), vistas: ya ? [cur] : [], ...(cur && !ya ? { salvo: cur } : {}) };
+      s.anotados = s.anotados.filter(x => x !== id);
+      if (avisoDe(id, s)?.startsWith('no-')) delete s.estados[id];
+    }, `⛔ ${p.usuario} suspendido ${n} ${n === 1 ? 'fecha' : 'fechas'}`).then(ok => { if (ok) { ui.suspendiendo = null; render(); } return ok; });
+  },
   // El servidor lo saca del grupo, le avisa (con el motivo) y deja que pida volver.
   expulsar: async f => {
     const id = f.get('id'), p = jugador(id);
