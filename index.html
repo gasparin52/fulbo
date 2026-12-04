@@ -1950,7 +1950,7 @@ function mensajeWsp() {
   L.push('', `✅ *TITULARES (${d.titulares.length}/${d.cupo})*`);
   for (let i = 0; i < d.cupo; i++) {
     const j = d.titulares[i];
-    L.push(j ? `${i + 1}. ${j.usuario} ${pos(j).emoji}${AVISOS_VOY[avisoDe(j.id)] ? ` _(${CORTO_AVISO[avisoDe(j.id)]})_` : ''}` : `${i + 1}. _libre_`);
+    L.push(j ? `${i + 1}. ${j.usuario} ${pos(j).emoji}${AVISOS_VOY[avisoDe(j.id)] ? ` _(${CORTO_AVISO[avisoDe(j.id)]})_` : ''}` : `${i + 1}.`);
   }
   if (d.suplentes.length) {
     L.push('', '🔁 *SUPLENTES*');
