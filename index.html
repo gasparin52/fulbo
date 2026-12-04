@@ -319,8 +319,24 @@ const normGrupo = d => {
   const g = { nombre: '', admins: [], armadores: [], codigo: '', baneados: [], ...datosGrupoIniciales(), ...(d || {}) };
   g.partido = { ...datosGrupoIniciales().partido, ...g.partido };
   g.publico = g.publico || [];  // uids de los que van a mirar (no juegan)
+  g.estados = g.estados || {};  // (no confundir con "avisos", que es la campanita) {uid: {f: fecha, t: 'tarde' | 'tocado' | 'no-…'}}: vale solo para esa fecha
   return g;
 };
+
+// Avisos de cada uno para esta fecha: una nota al anotarse ("llego tarde") o por qué no va.
+const AVISOS_VOY = { tarde: '⏰ Llego tarde', tocado: '🤕 Juego tocado' };
+const AVISOS_NO = { 'no-lesion': '🤕 Lesionado', 'no-laburo': '💼 Laburo', 'no-casa': '🏠 No me dejan', 'no-otro': '🤷 Otro' };
+const CORTO_AVISO = { tarde: 'llega tarde', tocado: 'juega tocado', 'no-lesion': 'lesionado', 'no-laburo': 'laburo', 'no-casa': 'no lo dejan', 'no-otro': 'otro motivo' };
+function avisoDe(id, g = D.grupo) {
+  const a = g?.estados?.[id];
+  return a && a.f === (g.partido.fecha || '') ? a.t : null;
+}
+// Los que avisaron que no van (y no están anotados), con su motivo.
+function noVan(g = D.grupo) {
+  const anot = new Set([...g.anotados, ...g.publico]);
+  return Object.keys(g.estados || {}).filter(id => !anot.has(id) && avisoDe(id, g)?.startsWith('no-'))
+    .map(id => ({ id, j: jugador(id) || D.miembros?.[id], t: avisoDe(id, g) })).filter(x => x.j);
+}
 
 const D = {
   user: undefined,     // undefined: todavía no sabemos; null: sin sesión
@@ -1926,12 +1942,14 @@ function mensajeWsp() {
   L.push('', `✅ *TITULARES (${d.titulares.length}/${d.cupo})*`);
   for (let i = 0; i < d.cupo; i++) {
     const j = d.titulares[i];
-    L.push(j ? `${i + 1}. ${j.usuario} ${pos(j).emoji}` : `${i + 1}. _libre_`);
+    L.push(j ? `${i + 1}. ${j.usuario} ${pos(j).emoji}${AVISOS_VOY[avisoDe(j.id)] ? ` _(${CORTO_AVISO[avisoDe(j.id)]})_` : ''}` : `${i + 1}. _libre_`);
   }
   if (d.suplentes.length) {
     L.push('', '🔁 *SUPLENTES*');
     d.suplentes.forEach((j, i) => L.push(`S${i + 1}. ${j.usuario} ${pos(j).emoji}`));
   }
+  const no = noVan();
+  if (no.length) L.push('', `🙅 *NO VAN:* ${no.map(x => `${x.j.usuario} (${CORTO_AVISO[x.t]})`).join(', ')}`);
   if (D.grupo.equipos && !equiposDesactualizados(d)) L.push('', ...lineasEquipos());
   L.push(...lineasTribuna());
   L.push('', `👉 Anotate acá: ${urlBase()}`);
@@ -3982,6 +4000,12 @@ function miEstado(d) {
   const tribuna = !D.grupo.partido.suspendido && (D.grupo.publico.includes(uid)
     ? `<button data-action="publico-no" class="${BTN_CHIP} w-full mt-2 !py-2">Ya no voy a la tribuna</button>`
     : `<button data-action="publico-si" class="${BTN_SEC} w-full mt-2 text-sm inline-flex items-center justify-center gap-1.5">${ic('megaphone')} No juego, voy a la tribuna</button>`);
+  const mio = avisoDe(uid);
+  const chipAviso = (t, txt) => `<button data-action="aviso" data-t="${t}" aria-pressed="${mio === t}" class="${BTN_CHIP} !py-1.5 text-xs ${mio === t ? '!bg-sky-500/20 !border-sky-400 !text-sky-200' : ''}">${txt}</button>`;
+  const avisos = listaBloqueada() || D.grupo.partido.suspendido ? ''
+    : anotado ? `<div class="mt-3"><p class="text-xs text-slate-400 mb-1.5">¿Algo para avisar? <span class="text-slate-500">(opcional)</span></p><div class="flex flex-wrap gap-1.5">${Object.entries(AVISOS_VOY).map(([t, txt]) => chipAviso(t, txt)).join('')}</div></div>`
+    : D.grupo.publico.includes(uid) ? ''
+    : `<div class="mt-3 pt-3 border-t border-slate-800"><p class="text-xs text-slate-400 mb-1.5">${mio ? '🙅 Avisaste que no vas. ¿Cambió algo? Anotate arriba.' : '¿No podés ir? Avisá por qué:'}</p><div class="flex flex-wrap gap-1.5">${Object.entries(AVISOS_NO).map(([t, txt]) => chipAviso(t, txt)).join('')}</div></div>`;
   return card(`
     <p class="text-sm">${estado}</p>
     ${castigado(uid) ? `<p class="mt-2 text-xs text-red-200 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2">🟥 Tenés una tarjeta roja por faltar sin avisar: esta fecha, si se llena la lista, los que se anoten después te pasan adelante y quedás de suplente.</p>` : ''}
@@ -3990,6 +4014,7 @@ function miEstado(d) {
       : anotado
       ? `<button data-action="bajar" data-id="${uid}" class="${BTN} w-full mt-3 bg-slate-800 hover:bg-red-950 text-red-300 border border-red-900/50">Me bajo 😢</button>`
       : `<button data-action="anotarme" class="${BTN_OK} w-full mt-3 text-lg">⚽ ¡Me anoto!${lleno ? ' <span class="text-sm font-medium">(entrás de suplente)</span>' : ''}</button>${tribuna || ''}`}
+    ${avisos}
   `);
 }
 
@@ -4002,7 +4027,7 @@ function filaJugador(p, etiqueta, clase) {
       <span class="w-9 shrink-0 text-center text-xs font-bold rounded-lg py-1 ${clase}">${etiqueta}</span>
       ${fotoLesion(p, avatar(p, 32))}
       <a href="#/jugador/${p.id}" class="flex-1 min-w-0 hover:text-emerald-300">${nombre}
-        <span class="text-xs text-slate-400">${pos(p).emoji} ${pos(p).label}</span>
+        <span class="text-xs text-slate-400">${pos(p).emoji} ${pos(p).label}${AVISOS_VOY[avisoDe(p.id)] ? ` · <span class="text-sky-300">${AVISOS_VOY[avisoDe(p.id)].split(' ')[0]} ${CORTO_AVISO[avisoDe(p.id)]}</span>` : ''}</span>
       </a>
       ${esAdmin() ? `<span class="text-xs font-mono font-bold px-2 py-0.5 rounded bg-slate-800 ${colorNota(puntaje(p.id))}" title="Puntaje para equilibrar">${puntaje(p.id).toFixed(1)}</span>` : ''}
       ${puedeBorrar ? `<button data-action="bajar" data-id="${p.id}" title="Sacar de la lista" aria-label="Sacar a ${esc(p.usuario)} de la lista" class="w-8 h-8 rounded-lg grid place-items-center text-slate-500 hover:text-red-300 hover:bg-red-500/10 transition shrink-0">${ICONO_SACAR}</button>` : ''}
@@ -4029,6 +4054,11 @@ function lista(d) {
       <ul class="divide-y divide-slate-800">
         ${d.suplentes.map((p, i) => filaJugador(p, 'S' + (i + 1), 'bg-amber-500/15 text-amber-300')).join('')}
       </ul>` : ''}
+    ${noVan().length ? `
+      <h3 class="text-sm font-bold mt-5 mb-1.5 text-slate-300">🙅 No van (${noVan().length})</h3>
+      <div class="flex flex-wrap gap-1.5">
+        ${noVan().map(x => `<span class="rounded-lg bg-slate-800/70 px-2.5 py-1 text-xs"><b class="text-slate-200">${esc(x.j.usuario)}</b> <span class="text-slate-400">· ${AVISOS_NO[x.t].split(' ')[0]} ${CORTO_AVISO[x.t]}</span></span>`).join('')}
+      </div>` : ''}
     ${esAdmin() ? `
       <div class="grid ${D.grupo.anotados.length && !listaBloqueada() ? 'grid-cols-2' : 'grid-cols-1'} gap-2 mt-4">
         ${listaBloqueada() ? '' : `<button data-action="nuevo-invitado" class="${BTN_SEC} text-sm inline-flex items-center justify-center gap-2">${ic('user-plus')} Agregar invitado</button>`}
@@ -8010,8 +8040,18 @@ const acciones = {
   anotarme: () => listaBloqueada() ? toast('El partido ya empezó: la lista está cerrada') : actualizarGrupo(s => {
     if (!s.anotados.includes(miUid())) s.anotados.push(miUid());
     s.publico = s.publico.filter(x => x !== miUid());  // si juega, ya no es público
+    if (avisoDe(miUid(), s)?.startsWith('no-')) delete s.estados[miUid()];  // si había dicho que no iba, ya no
   }, '⚽ ¡Anotado!').then(ok => ok && evento('anotarse')),
   'publico-si': () => actualizarGrupo(s => { if (!s.publico.includes(miUid())) s.publico.push(miUid()); }, '📣 ¡Te esperamos en la tribuna!'),
+  // Nota al anotarse o motivo para no ir. Tocar el que ya estaba elegido lo saca.
+  aviso: ({ t }) => {
+    if (!AVISOS_VOY[t] && !AVISOS_NO[t]) return;
+    const uid = miUid(), sacar = avisoDe(uid) === t;
+    actualizarGrupo(s => {
+      if (sacar) delete s.estados[uid];
+      else s.estados[uid] = { f: s.partido.fecha || '', t };
+    }, sacar ? 'Listo, lo saqué' : AVISOS_NO[t] ? '🙅 Listo, avisaste que no vas' : '👍 Listo, quedó avisado');
+  },
   'publico-no': () => actualizarGrupo(s => { s.publico = s.publico.filter(x => x !== miUid()); }, 'Listo'),
   bajar: ({ id }) => {
     if (!jugador(id)) return;
@@ -8022,7 +8062,10 @@ const acciones = {
     const id = ui.bajar;
     ui.modal = ui.bajar = null;
     const titular = derivar().titulares.some(x => x.id === id);
-    actualizarGrupo(s => { s.anotados = s.anotados.filter(x => x !== id); }, 'Bajado de la lista').then(ok => ok && avisar('baja', { id, titular }));
+    actualizarGrupo(s => {
+      s.anotados = s.anotados.filter(x => x !== id);
+      if (id === miUid() && AVISOS_VOY[avisoDe(id, s)]) delete s.estados[id];  // "llego tarde" ya no aplica
+    }, 'Bajado de la lista').then(ok => ok && avisar('baja', { id, titular }));
   },
   copiar: () => copiar(mensajeWsp()),
   'copiar-equipos': () => copiar(mensajeEquipos(), '📋 Equipos copiados. Pegalos en el grupo'),

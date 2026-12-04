@@ -21,6 +21,14 @@ service cloud.firestore {
       return nuevas.diff(resource.data.get('solicitudes', {})).affectedKeys().hasOnly([uid()])
         && (!(uid() in nuevas) || (nuevas[uid()].keys().hasOnly(['a', 'ts']) && nuevas[uid()].a in ['A', 'B']));
     }
+    // "estados" del partido: cada uno toca solo el suyo ("llego tarde", "no voy por laburo"…), con la fecha a la que se refiere.
+    function soloMiAviso() {
+      let nuevos = request.resource.data.get('estados', {});
+      return nuevos is map && nuevos.diff(resource.data.get('estados', {})).affectedKeys().hasOnly([uid()])
+        && (!(uid() in nuevos) || (nuevos[uid()] is map && nuevos[uid()].keys().hasOnly(['f', 't'])
+          && nuevos[uid()].f is string && nuevos[uid()].f.size() <= 10
+          && nuevos[uid()].t in ['tarde', 'tocado', 'no-lesion', 'no-laburo', 'no-casa', 'no-otro']));
+    }
     // Posición en la cancha: cada uno toca solo su propio lugar (equipos.pos), y tiene que
     // ser un lugar de su equipo ("A3", "B0"…). Que no esté ocupado lo controla la página.
     function soloMiPosicion() {
@@ -304,17 +312,18 @@ service cloud.firestore {
         && request.resource.data.creador == uid()
         && request.resource.data.admins == [uid()];
       // Los admins cambian todo; los armadores, los equipos y los pedidos de cambio;
-      // los demás solo se anotan o se bajan a sí mismos (como jugadores o como público),
+      // los demás solo se anotan o se bajan a sí mismos (como jugadores o como público), dejan su aviso,
       // piden cambiarse de equipo, piden rehacer los equipos o eligen su lugar en la cancha.
       allow update: if esAdmin(g)
         || (esArmador(g) && cambia().hasOnly(['equipos', 'solicitudes', 'rehacer']))
         || (
           esMiembro(g)
-          && cambia().hasOnly(['anotados', 'solicitudes', 'publico'])
+          && cambia().hasOnly(['anotados', 'solicitudes', 'publico', 'estados'])
           && request.resource.data.anotados.removeAll([uid()]) == resource.data.anotados.removeAll([uid()])
           && request.resource.data.get('publico', []) is list && request.resource.data.get('publico', []).size() <= 60
           && request.resource.data.get('publico', []).removeAll([uid()]) == resource.data.get('publico', []).removeAll([uid()])
           && soloMiSolicitud()
+          && soloMiAviso()
         )
         || (esMiembro(g) && cambia().hasOnly(['rehacer']) && cuentaMiPedido(g))
         || (esMiembro(g) && cambia().hasOnly(['equipos']) && soloMiPosicion());
