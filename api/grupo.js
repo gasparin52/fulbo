@@ -121,11 +121,8 @@ async function unirse({ gid, codigo, previa }, uid) {
   if (!p) throw new ErrorApi(400, 'Primero completá tu ficha');
   const grupo = { id: gid, nombre: g.nombre || '' };
   if (await esMiembro(gid, uid)) return { estado: 'miembro', ...grupo };
-  if (g.aprobacion === false) {
-    await db.doc(`grupos/${gid}/miembros/${uid}`).set({ ...datosFicha(p), codigo: g.codigo, unido: Date.now() });
-    await uref.update({ grupos: FieldValue.arrayUnion(grupo) });
-    return { estado: 'miembro', ...grupo };
-  }
+  // Con el link nadie entra directo: siempre queda pendiente hasta que un admin lo acepta
+  // (así un link filtrado no sirve para meter cuentas en el grupo).
   // Si ya lo había pedido, no se le vuelve a avisar al admin.
   if ((await db.doc(`grupos/${gid}/pendientes/${uid}`).get()).exists) return { estado: 'pendiente', ...grupo };
   await db.doc(`grupos/${gid}/pendientes/${uid}`).set({ ...datosFicha(p), ts: Date.now() });

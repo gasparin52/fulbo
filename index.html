@@ -7697,11 +7697,7 @@ function panelAdmin(d) {
 
     <div class="mt-4">
       <h3 class="font-semibold text-sm text-slate-300">${ic('ticket')} Link de invitación</h3>
-      <label class="flex items-start gap-2 text-sm mt-2 cursor-pointer">
-        <input type="checkbox" data-action="toggle-aprobacion" ${D.grupo.aprobacion !== false ? 'checked' : ''} class="mt-1 accent-emerald-500">
-        <span>Un admin tiene que aceptar a los que entran con el link <span class="block text-xs text-slate-500">Recomendado: si el link se reenvía, no entra cualquiera.</span></span>
-      </label>
-      <p class="text-xs text-slate-500 mb-2">Mandáselo a los que quieras invitar. Si se filtra, generá uno nuevo y el viejo deja de andar.</p>
+      <p class="text-xs text-slate-500 mt-1 mb-2">Mandáselo a los que quieras invitar. Los que entran con el link quedan esperando hasta que un admin los acepte. Si se filtra, generá uno nuevo y el viejo deja de andar.</p>
       <div class="flex gap-2">
         <input readonly value="${esc(linkInvitacion())}" class="${INPUT} text-xs font-mono" onclick="this.select()">
         <button data-action="copiar-invitacion" class="${BTN_OK} text-sm shrink-0">Copiar</button>
@@ -8660,7 +8656,6 @@ const acciones = {
     i?.focus();
   },
   sumarse: ({ que }) => { ui.sumarse = ui.sumarse === que ? null : que; render(); },
-  'toggle-aprobacion': () => actualizarGrupo(s => { s.aprobacion = s.aprobacion === false; }, D.grupo.aprobacion === false ? '🔒 Ahora los nuevos necesitan que un admin los acepte' : 'Ahora cualquiera con el link entra directo'),
   'reenviar-mail': () => act(() => api('reenviar', {}, urlCuenta()), '📧 Te lo mandamos de nuevo'),
   'borrar-cuenta-abrir': () => { ui.borrarCuenta = !ui.borrarCuenta; render(); },
   'desactivar-push': () => desactivarNotificaciones(),
