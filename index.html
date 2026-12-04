@@ -406,6 +406,7 @@ const ICONOS = {
   scale: '<path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/>',
   'scroll-text': '<path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/>',
   settings: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+  'message-circle': '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
   'share-2': '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" x2="15.42" y1="13.51" y2="17.49"/><line x1="15.41" x2="8.59" y1="6.51" y2="10.49"/>',
   'shield-check': '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
   smartphone: '<rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/>',
@@ -592,7 +593,227 @@ function chipNota(id) {
 const suplentesDe = (e, d) => d.suplentes.filter(p => (D.grupo.equipos?.['S' + e] || []).includes(p.id));
 const cortar = arr => { arr.forEach(f => f()); arr.length = 0; };
 const urlBase = () => location.origin + location.pathname;
-const linkInvitacion = () => `${urlBase()}#/unirse/${D.gid}/${D.grupo.codigo}`;
+// El link del partido (#/p/…) muestra la vista previa; si el grupo todavía no la tiene, el link viejo.
+const linkInvitacion = (gid = D.gid, g = D.grupo) => g.previa ? `${urlBase()}#/p/${g.previa}` : `${urlBase()}#/unirse/${gid}/${g.codigo}`;
+
+// ---------------- Vista previa pública del partido ----------------
+// previas/{id largo al azar}: lo único que se lee sin login (sin nombres de personas). De qué grupo es
+// lo guarda previas/{id}/dueno/grupo, que solo lee el servidor. Las reglas exigen que sea igual al grupo.
+const refPrevia = p => F.doc(db, 'previas', p);
+const refDuenoPrevia = p => F.doc(db, 'previas', p, 'dueno', 'grupo');
+const datosPrevia = g => ({ nombre: g.nombre, fecha: g.partido.fecha, cuando: g.partido.cuando, lugar: g.partido.lugar, cupo: g.partido.cupo, anotados: g.anotados.length, suspendido: g.partido.suspendido ?? null });
+const igualPrevia = (a, b) => !!a && !!b && Object.keys(b).length === Object.keys(a).length && Object.keys(b).every(k => JSON.stringify(a[k]) === JSON.stringify(b[k]));
+// El admin la crea la primera vez (y con "Generar link nuevo"); después cualquier miembro que vea que quedó
+// distinta al grupo (alguien se anotó, cambió la fecha, el servidor abrió la fecha siguiente) la corrige.
+let previaSub = null, previaDe = null, previaRemota, previaTimer = null, previaCreando = null, previaFallo = 0;
+function cuidarPrevia() {
+  const g = D.grupo, p = g?.previa;
+  if (!g || !D.miembros?.[miUid()]) return;
+  if (!p) return esAdmin() ? crearPrevia() : undefined;
+  if (previaDe !== p) {
+    previaSub?.();
+    previaDe = p;
+    previaRemota = undefined;
+    previaSub = F.onSnapshot(refPrevia(p), s => { previaRemota = s.exists() ? s.data() : null; cuidarPrevia(); }, e => console.warn(e.code));
+    return;
+  }
+  if (previaRemota === undefined || igualPrevia(previaRemota, datosPrevia(g)) || previaTimer || Date.now() - previaFallo < 5 * 60e3) return;
+  // Un ratito al azar, así no la escriben todos a la vez.
+  previaTimer = setTimeout(() => {
+    previaTimer = null;
+    const ahora = D.grupo;
+    if (ahora?.previa !== p || igualPrevia(previaRemota, datosPrevia(ahora))) return;
+    F.setDoc(refPrevia(p), datosPrevia(ahora)).catch(e => { previaFallo = Date.now(); console.warn('previa', e.code); });
+  }, 500 + Math.random() * 2000);
+}
+function crearPrevia(viejo = null) {
+  const gid = D.gid;
+  if (previaCreando === gid) return Promise.resolve(false);
+  previaCreando = gid;
+  const p = genId(24), b = F.writeBatch(db), cambios = { previa: p, ...(viejo ? { codigo: genId(12) } : {}) };
+  if (viejo) { b.delete(refDuenoPrevia(viejo)); b.delete(refPrevia(viejo)); }
+  b.set(refDuenoPrevia(p), { gid });
+  b.set(refPrevia(p), datosPrevia({ ...D.grupo, ...cambios }));
+  b.update(refGrupo(gid), cambios);
+  return b.commit().then(() => { previaCreando = null; return true; }, e => {
+    console.warn('crear previa', e.code);
+    // Si falló (por ejemplo, el grupo cambió justo), se reintenta en un rato.
+    setTimeout(() => { if (previaCreando === gid) previaCreando = null; }, viejo ? 0 : 60e3);
+    if (viejo) throw e;
+    return false;
+  });
+}
+
+// Lo que se ve al abrir el link: los datos de la previa (undefined mientras carga, null si no existe).
+const previas = {};
+function cargarPrevia(pid) {
+  if (pid in previas) return;
+  previas[pid] = undefined;
+  F.getDoc(refPrevia(pid)).then(s => { previas[pid] = s.exists() ? s.data() : null; }, () => { previas[pid] = null; }).then(render);
+}
+// El grupo mío que tiene esa previa: su id, null si no soy de ese grupo, undefined si todavía cargan.
+function grupoConPrevia(pid) {
+  const ids = (D.perfil?.grupos || []).map(g => g.id);
+  const gid = ids.find(id => D.misGrupos[id]?.previa === pid);
+  if (gid) return gid;
+  return ids.some(id => D.misGrupos[id] === undefined) ? undefined : null;
+}
+// Soy del grupo: entro y me anoto (una vez que carga el grupo, en anotarAlEntrar).
+function entrarYAnotarme(gid) {
+  if (ui.anotarAlEntrar === gid) return;
+  ui.anotarAlEntrar = gid;
+  guardado.set(LS + 'gid', gid);
+  elegirGrupo();
+  location.replace('#/');
+}
+function anotarAlEntrar() {
+  if (!ui.anotarAlEntrar || ui.anotarAlEntrar !== D.gid || location.hash.startsWith('#/p/')) return;
+  ui.anotarAlEntrar = null;
+  if (D.grupo.anotados.includes(miUid())) return toast('✅ Ya estás anotado');
+  if (D.grupo.partido.suspendido) return toast('🚫 El partido está suspendido');
+  if (!D.grupo.partido.fecha) return toast('Todavía no hay fecha para anotarse');
+  acciones.anotarme();
+}
+// Pedir entrar desde la vista previa. Si el grupo no pide aprobación, entra y se anota.
+async function pedirUnirmePrevia(pid) {
+  let r;
+  if (!(await act(async () => { r = await api('unirse', { previa: pid }, urlGrupo()); }))) return;
+  if (r.estado === 'miembro') {
+    toast('🎉 ¡Te uniste al grupo!');
+    return entrarYAnotarme(r.id);
+  }
+  ui.previaEnviada = { pid, nombre: r.nombre };
+  if (location.hash !== '#/p/' + pid) location.hash = '#/p/' + pid;
+  else render();
+}
+
+function vistaPrevia(pid) {
+  cargarPrevia(pid);
+  const v = previas[pid];
+  if (v === undefined) return cargando();
+  const marca = `<div class="text-center pt-6"><div class="text-5xl">⚽</div><p class="text-xs font-black uppercase tracking-[.3em] text-emerald-300 mt-2">Fulbo</p></div>`;
+  const alInicio = D.user ? `<a href="#/inicio" class="block text-center mt-3 py-2 text-sm text-slate-400 hover:text-slate-200">Ir al inicio</a>` : '';
+  if (v === null) return marca + card(`
+    <h1 class="text-xl font-black">Este link ya no sirve</h1>
+    <p class="text-sm text-slate-400 mt-1">Puede que el admin haya generado uno nuevo. Pedile el link actualizado.</p>`) + alInicio;
+  const cupo = Number(v.cupo) || 10, conf = Math.min(v.anotados, cupo), faltan = Math.max(0, cupo - v.anotados);
+  const pasado = !!v.fecha && v.fecha < hoyArg();
+  const falta = cuantoFalta(v.fecha), fecha = v.fecha ? fechaLinda(v.fecha) : '';
+  const chip = 'inline-flex items-center gap-1.5 rounded-lg bg-slate-800/70 border border-slate-700/60 px-2.5 py-1';
+  const estado = !v.fecha || pasado ? `<p class="text-2xl font-black text-slate-200">Todavía no hay próxima fecha</p><p class="text-sm text-slate-400">Cuando el admin la cargue, te vas a poder anotar.</p>`
+    : v.suspendido ? `<p class="text-2xl font-black text-red-300">🚫 Partido suspendido</p>`
+    : `<p class="text-4xl font-black leading-none ${faltan ? 'text-amber-300' : 'text-emerald-300'}">${faltan === 1 ? 'Falta 1' : faltan ? `Faltan ${faltan}` : '¡Completo!'}</p>
+       <p class="text-lg font-bold mt-1.5">${conf} de ${cupo} confirmados</p>
+       <div class="mt-3 h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full ${faltan ? 'bg-amber-400' : 'bg-emerald-500'}" style="width:${Math.min(100, conf / cupo * 100)}%"></div></div>
+       ${faltan ? '' : '<p class="text-xs text-slate-400 mt-2">Si entrás ahora, quedás de suplente.</p>'}`;
+  const enviada = ui.previaEnviada?.pid === pid;
+  const msgAdmin = `Hola! Te mandé la solicitud para entrar a *${v.nombre}* en Fulbo ⚽ ¿Me aprobás?`;
+  const boton = enviada ? `
+      <div class="mt-5 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-center">
+        <p class="text-lg font-black text-emerald-300">${ic('circle-check')} Listo, enviaste la solicitud</p>
+        <p class="text-sm text-slate-300 mt-1">Avisale al admin para que te apruebe. Cuando te acepte, vas a ver el grupo y te vas a poder anotar.</p>
+        <a href="https://wa.me/?text=${encodeURIComponent(msgAdmin)}" target="_blank" rel="noopener" class="${BTN} w-full mt-4 inline-flex items-center justify-center gap-2 bg-[#25D366] hover:bg-[#1ebe5a] text-slate-950 text-base">${ic('message-circle')} Avisarle por WhatsApp</a>
+      </div>`
+    : `
+      <button data-action="previa-unirme" data-pid="${pid}" class="${BTN_OK} w-full mt-5 py-4 text-xl font-black shadow-lg shadow-emerald-500/20">🙋 Solicitar unirme</button>
+      <p class="text-xs text-slate-500 text-center mt-2">${D.user ? 'Le llega al admin del grupo para que te acepte.' : 'Te pedimos crear una cuenta (es gratis) o entrar, y volvés acá con la solicitud enviada.'}</p>`;
+  return marca + `
+    <div class="rounded-3xl border border-emerald-500/30 bg-gradient-to-br from-emerald-500/10 via-slate-900/80 to-slate-900/80 p-5 shadow-lg shadow-black/20">
+      <p class="text-xs font-black uppercase tracking-wider text-slate-400">Te invitaron a jugar con</p>
+      <h1 class="text-2xl font-black leading-tight mt-1">${esc(v.nombre || 'un grupo de Fulbo')}</h1>
+      ${v.fecha && !pasado ? `<div class="mt-3 flex flex-wrap gap-1.5 text-sm">
+        <span class="${chip}">${ic('calendar', 'text-slate-400')} <b class="font-semibold">${esc(fecha[0].toUpperCase() + fecha.slice(1))}</b>${falta ? `<span class="text-[11px] font-semibold rounded px-1.5 py-0.5 bg-emerald-500/15 text-emerald-300">${falta}</span>` : ''}</span>
+        ${v.cuando ? `<span class="${chip}">${ic('clock', 'text-slate-400')} <b class="font-semibold">${esc(horaCorta(v.cuando))}</b></span>` : ''}
+        ${v.lugar ? `<span class="${chip} min-w-0">${ic('map-pin', 'text-slate-400')} <b class="font-semibold truncate">${esc(v.lugar)}</b></span>` : ''}
+      </div>` : ''}
+      <div class="mt-4">${estado}</div>
+      ${boton}
+    </div>
+    <p class="text-xs text-slate-500 text-center mt-3">${ic('lock')} Quiénes juegan lo ves cuando entrás al grupo.</p>
+    ${alInicio}`;
+}
+
+// ---------------- Pedidos para entrar, en el Inicio ----------------
+// Para cada grupo donde soy admin, cuántos pidieron entrar (el globito).
+let subsPend = {};
+function suscribirPendientesInicio() {
+  if (!D.perfil) return;
+  for (const { id } of D.perfil.grupos || []) {
+    if (subsPend[id] || !D.misGrupos[id]?.admins.includes(miUid())) continue;
+    subsPend[id] = F.onSnapshot(F.collection(db, 'grupos', id, 'pendientes'), qs => {
+      D.pendPorGrupo = { ...D.pendPorGrupo, [id]: qs.size };
+      render();
+    }, e => { console.warn(e.code); });
+  }
+}
+function tarjetaSolicitudes() {
+  const hay = (D.perfil.grupos || []).filter(g => D.pendPorGrupo?.[g.id] && D.misGrupos[g.id]?.admins.includes(miUid()));
+  return hay.map(g => {
+    const n = D.pendPorGrupo[g.id];
+    return `
+      <button data-action="administrar" data-gid="${g.id}" class="w-full flex items-center gap-3 rounded-2xl border border-red-500/40 bg-red-500/10 p-3 text-left hover:bg-red-500/15 transition">
+        <span class="relative shrink-0">${ic('user-plus', 'text-red-300 !w-6 !h-6')}<span class="absolute -top-2 -right-2 min-w-[1.2rem] h-[1.2rem] px-1 rounded-full bg-red-500 text-[11px] font-black text-white grid place-items-center">${n}</span></span>
+        <span class="flex-1 min-w-0 text-sm"><b>${n === 1 ? '1 solicitud pendiente' : `${n} solicitudes pendientes`}</b><span class="block text-slate-400 truncate">Para entrar a ${esc(D.misGrupos[g.id]?.nombre || g.nombre)}</span></span>
+        <span class="${BTN_CHIP} !bg-red-500 !text-white">Revisar ${ic('chevron-right')}</span>
+      </button>`;
+  }).join('');
+}
+
+// ---------------- Anuncio del partido y compartir ----------------
+// Hora corta para el anuncio: "21 h", "21:30 h"; si está escrita suelta ("Viernes 20hs"), tal cual.
+function horaCorta(c) {
+  const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec((c || '').trim());
+  return m ? `${+m[1]}${m[2] === '00' ? '' : ':' + m[2]} h` : (c || '').trim();
+}
+// "hoy", "mañana", "el jueves" (o "el jueves 18/12" si falta más de una semana).
+function diaAnuncio(fecha) {
+  if (!fecha) return '';
+  const f = cuantoFalta(fecha);
+  if (f === 'Hoy' || f === 'Mañana') return f.toLowerCase();
+  const [dia, num] = fechaLinda(fecha).split(' ');
+  return f ? `el ${dia}` : `el ${dia} ${num}`;
+}
+// Lo que dice el anuncio de un grupo: cuántos faltan, cuándo y dónde.
+function anuncioDe(g) {
+  const p = g.partido, cupo = Number(p.cupo) || 10;
+  const hora = horaCorta(p.cuando);
+  // Si la hora está escrita suelta ("Viernes 20hs") ya dice el día.
+  const dia = /^\d/.test(hora) || !hora ? diaAnuncio(p.fecha) : '';
+  return { cupo, anotados: Math.min(g.anotados.length, cupo), faltan: Math.max(0, cupo - g.anotados.length), cuando: [dia, hora].filter(Boolean).join(' '), lugar: p.lugar || '' };
+}
+// El mensaje para mandar: con gancho si faltan, y el link al final.
+function textoCompartir(gid, g) {
+  const a = anuncioDe(g), para = a.cuando ? ` para ${a.cuando}` : '';
+  const gancho = a.faltan === 1 ? `Falta 1${para}, ¿te sumás? ⚽`
+    : a.faltan > 1 ? `Faltan ${a.faltan}${para}, ¿te sumás? ⚽`
+    : `Estamos completos${para} ⚽ Anotate de suplente por si alguien se baja`;
+  return [gancho, a.lugar && `📍 ${a.lugar}`, linkInvitacion(gid, g)].filter(Boolean).join('\n');
+}
+// Se puede compartir si hay fecha, no está suspendido y todavía no se jugó.
+const puedeCompartir = (g, fase) => !!g?.partido.fecha && !g.partido.suspendido && g.partido.fecha >= hoyArg() && !['enjuego', 'terminado'].includes(fase);
+// Abre el menú de compartir del celu; si no hay, una ventanita con WhatsApp y Copiar.
+async function compartir(texto) {
+  if (navigator.share) {
+    try { await navigator.share({ text: texto }); evento('compartir', { como: 'menu' }); return; }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  ui.compartir = texto;
+  ui.modal = 'compartir';
+  render();
+}
+function modalCompartir() {
+  const t = ui.compartir || '';
+  return modal(`
+    <h2 class="text-xl font-black">${ic('share-2', 'text-emerald-400')} Avisá que faltan</h2>
+    <p class="mt-3 whitespace-pre-line break-words rounded-xl bg-slate-800/70 p-3 text-sm text-slate-200">${esc(t)}</p>
+    <a href="https://wa.me/?text=${encodeURIComponent(t)}" target="_blank" rel="noopener" data-action="compartido" data-como="whatsapp" class="${BTN} w-full mt-4 inline-flex items-center justify-center gap-2 bg-[#25D366] hover:bg-[#1ebe5a] text-slate-950 text-lg">${ic('message-circle')} Mandar por WhatsApp</a>
+    <button data-action="compartido" data-como="copiar" class="${BTN_SEC} w-full mt-2 inline-flex items-center justify-center gap-2">${ic('copy')} Copiar el mensaje</button>
+    <button data-action="cerrar-modal" class="w-full mt-2 py-2 text-sm text-slate-400">Cerrar</button>`);
+}
+// Botón de compartir: grande (anuncio del grupo) o chico (tarjetas del Inicio).
+const botonCompartir = (gid, grande = true) => grande
+  ? `<button data-action="compartir" data-gid="${gid}" class="${BTN_OK} w-full mt-4 inline-flex items-center justify-center gap-2 text-base">${ic('share-2')} Compartir · avisá que faltan</button>`
+  : `<button data-action="compartir" data-gid="${gid}" title="Compartir el partido" aria-label="Compartir el partido" class="shrink-0 inline-flex items-center gap-1.5 rounded-xl px-3 h-9 text-sm font-bold bg-slate-950/80 text-emerald-300 hover:bg-slate-950">${ic('share-2')} Compartir</button>`;
 const datosPerfil = p => ({ usuario: p.usuario, edad: p.edad, posicion: p.posicion, foto: p.foto || '', lesionado: !!p.lesionado, cuadro: p.cuadro || '' });
 const cuadroDe = f => CLUBES[f.get('cuadro')] ? f.get('cuadro') : '';
 
@@ -609,6 +830,10 @@ function msgError(e) {
   const c = e?.code || '';
   return {
     'auth/email-already-in-use': 'Ese nombre de usuario ya existe',
+    'auth/credential-already-in-use': 'Esa cuenta de Google ya la usa otro usuario de Fulbo',
+    'auth/provider-already-linked': 'Tu cuenta ya tiene Google',
+    'auth/unauthorized-domain': 'Falta habilitar este sitio para entrar con Google',
+    'auth/popup-blocked': 'El navegador bloqueó la ventana de Google',
     'auth/invalid-credential': 'Usuario o contraseña incorrectos',
     'auth/invalid-login-credentials': 'Usuario o contraseña incorrectos',
     'auth/wrong-password': 'Usuario o contraseña incorrectos',
@@ -650,6 +875,7 @@ function actualizarGrupo(mut, okMsg, gid = D.gid) {
 }
 
 // ---------------- Suscripciones ----------------
+A.getRedirectResult(auth).catch(e => { console.warn(e); if (e.code) setTimeout(() => toast('❌ ' + msgError(e)), 0); });
 A.onAuthStateChanged(auth, user => {
   const ultimoIngreso = Date.parse(user?.metadata.lastSignInTime || '');
   if (user && Date.now() - ultimoIngreso > CONFIG.diasSesion * 864e5) {
@@ -664,6 +890,12 @@ A.onAuthStateChanged(auth, user => {
   Object.values(subsVs).forEach(f => f());
   subsVs = {};
   D.vs = {}; D.vsAnot = {};
+  Object.values(subsPend).forEach(f => f());
+  subsPend = {};
+  D.google = null;
+  if (user && !cuentaFulbo(user)) chequearGoogle(user);
+  D.pendPorGrupo = {};
+  ui.previaEnviada = ui.anotarAlEntrar = null;
   Object.values(subsTG).forEach(f => f());
   subsTG = {};
   Object.assign(D, { tg: {}, tgT: {}, tgJug: {}, tgRes: {} });
@@ -1132,11 +1364,7 @@ function tarjetaAvisos(d) {
         ${esAdmin() ? `<button data-action="suspender" data-motivo="No se llegó al cupo (${d.titulares.length}/${d.cupo})" class="${BTN} w-full mt-2 bg-red-600 hover:bg-red-500 text-white text-sm">${ic('ban')} Suspender el partido</button>` : ''}
       </div>`);
   } else if (!p.suspendido && !equiposCerrados() && faltan > 0 && (dias === 0 || dias === 1)) {
-    partes.push(`
-      <div class="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3">
-        <p class="font-bold text-amber-200">${ic('triangle-alert')} ${faltan === 1 ? 'Falta 1' : `Faltan ${faltan}`} para ${dias ? 'mañana' : 'hoy'}</p>
-        <p class="text-sm text-amber-100/80 mt-0.5">Somos ${d.titulares.length}/${d.cupo}. Si conocés a alguien, invitalo.</p>
-      </div>`);
+    // "Faltan N" ya lo dice el anuncio de arriba, con el botón para compartir.
     // Una vez por fecha y por día, el primero que lo ve le pide al servidor que avise.
     const clave = `${D.gid}/${p.fecha}/${hoyArg()}`;
     if (faltanAvisado !== clave) { faltanAvisado = clave; avisar('faltan'); }
@@ -1392,6 +1620,13 @@ async function procesarInvitacion() {
   const inv = guardado.get(LS + 'inv');
   if (!inv || !D.user || !D.perfil || uniendo) return;
   guardado.set(LS + 'inv', null);
+  // Pidió unirse desde la vista previa antes de tener cuenta: vuelve al mismo partido con la solicitud enviada.
+  if (inv.startsWith('p:')) {
+    uniendo = true;
+    await pedirUnirmePrevia(inv.slice(2));
+    uniendo = false;
+    return;
+  }
   const [gid, codigo] = inv.split('/');
   if (D.perfil.grupos?.some(g => g.id === gid)) {
     guardado.set(LS + 'gid', gid);
@@ -2261,6 +2496,8 @@ function vistaLogin() {
     ${location.hash.startsWith('#/vs/') ? `<p class="text-sm text-amber-200 bg-amber-500/10 border border-amber-500/20 rounded-xl px-3 py-2 text-center">⚔️ Te invitaron a un amistoso. Entrá o creá tu cuenta para anotarte.</p>` : ''}
     ${invitado ? `<p class="text-sm text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 rounded-xl px-3 py-2 text-center">${ic('ticket')} Te invitaron a un grupo. Entrá o creá tu cuenta para sumarte.</p>` : ''}
     ${card(`
+      ${botonGoogle()}
+      <div class="flex items-center gap-3 my-4 text-xs text-slate-500"><span class="h-px flex-1 bg-slate-800"></span>o con usuario y contraseña<span class="h-px flex-1 bg-slate-800"></span></div>
       <div class="grid grid-cols-2 gap-1 p-1 bg-slate-800 rounded-xl mb-4">${tab('entrar', 'Entrar')}${tab('registro', 'Crear cuenta')}</div>
       <form data-form="${reg ? 'registro' : 'entrar'}" class="space-y-3">
         <p id="aviso-usuario" class="hidden text-sm text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-2"></p>
@@ -2415,17 +2652,23 @@ function tarjetaCuenta() {
       <p class="text-xs">${estado}</p>
       <button class="${BTN_SEC} w-full text-sm">${p?.mail ? 'Cambiar mail' : 'Guardar mail'}</button>
     </form>
-    <form data-form="cambiar-clave" class="space-y-2 mt-5 pt-4 border-t border-slate-800">
+    <div class="mt-5 pt-4 border-t border-slate-800">
+      <p class="text-sm text-slate-400 mb-2">Entrar con Google</p>
+      ${googleDe(D.user) ? `<p class="text-sm flex items-center gap-2">${LOGO_GOOGLE} <span class="text-emerald-400">Vinculada</span> <span class="text-slate-400 truncate">${esc(googleDe(D.user).email || '')}</span></p>`
+        : `<button data-action="vincular-google" class="${BTN} w-full inline-flex items-center justify-center gap-2.5 bg-white hover:bg-slate-100 text-slate-900 text-sm">${LOGO_GOOGLE} Vincular mi cuenta de Google</button>
+           <p class="text-xs text-slate-500 mt-1">Así entrás con un toque, sin la contraseña.</p>`}
+    </div>
+    ${tieneClave(D.user) ? `<form data-form="cambiar-clave" class="space-y-2 mt-5 pt-4 border-t border-slate-800">
       <p class="text-sm text-slate-400">Cambiar contraseña</p>
       <input id="f-actual" name="actual" type="password" required autocomplete="current-password" placeholder="Contraseña actual" class="${INPUT}">
       ${camposClave()}
       <button class="${BTN_SEC} w-full text-sm">Cambiar contraseña</button>
-    </form>
+    </form>` : ''}
     <div class="mt-5 pt-4 border-t border-slate-800">
       ${ui.borrarCuenta ? `
         <form data-form="borrar-cuenta" class="space-y-2 rounded-xl border border-red-500/30 bg-red-500/5 p-3">
           <p class="text-sm text-red-200"><b>Se borra todo:</b> tu ficha, tus calificaciones (las que diste y las que te dieron), tu mail y tu lugar en los grupos. No se puede deshacer.</p>
-          <input id="b-pass" name="pass" type="password" required autocomplete="current-password" placeholder="Tu contraseña" class="${INPUT}">
+          ${tieneClave(D.user) ? `<input id="b-pass" name="pass" type="password" required autocomplete="current-password" placeholder="Tu contraseña" class="${INPUT}">` : '<p class="text-xs text-slate-400">Para confirmar, te pedimos entrar con Google de nuevo.</p>'}
           <input id="b-texto" name="texto" required autocapitalize="characters" placeholder="Escribí BORRAR" class="${INPUT}">
           <div class="grid grid-cols-2 gap-2">
             <button type="button" data-action="borrar-cuenta-abrir" class="${BTN_SEC} text-sm">Cancelar</button>
@@ -2433,6 +2676,65 @@ function tarjetaCuenta() {
           </div>
         </form>` : `<button data-action="borrar-cuenta-abrir" class="inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold bg-slate-800/80 hover:bg-slate-700 text-slate-200 transition active:scale-[.98] shrink-0 text-slate-500 hover:text-red-300">Borrar mi cuenta</button>`}
     </div>`);
+}
+
+// ---------------- Entrar con Google ----------------
+// Por dentro cada cuenta tiene como mail "usuario@fulbo.app". Una cuenta recién hecha con Google todavía
+// tiene el mail de Google: el servidor (api/cuenta.js) la une con una cuenta vieja si el mail de Google es
+// su mail de recuperación confirmado, o le pide elegir el nombre de usuario.
+const LOGO_GOOGLE = '<svg viewBox="0 0 48 48" class="w-5 h-5 shrink-0" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>';
+const cuentaFulbo = u => !!u?.email?.endsWith('@' + CONFIG.dominio);
+const googleDe = u => u?.providerData?.find(p => p.providerId === 'google.com') || null;
+const tieneClave = u => !!u?.providerData?.some(p => p.providerId === 'password');
+const proveedorGoogle = () => { const p = new A.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' }); return p; };
+const botonGoogle = (txt = 'Continuar con Google') => `<button type="button" data-action="google" class="${BTN} w-full inline-flex items-center justify-center gap-2.5 bg-white hover:bg-slate-100 text-slate-900">${LOGO_GOOGLE} ${txt}</button>`;
+async function chequearGoogle(user) {
+  D.google = 'chequeando';
+  render();
+  try {
+    const r = await api('google', {}, urlCuenta());
+    if (auth.currentUser?.uid !== user.uid) return;
+    if (r.token) {
+      D.google = null;
+      toast(`🔗 Encontramos tu cuenta ${r.usuario}: desde ahora también entrás con Google`);
+      return A.signInWithCustomToken(auth, r.token);
+    }
+    if (r.arreglado || r.listo) {
+      await user.getIdToken(true);
+      await user.reload();
+      D.google = null;
+      return render();
+    }
+    D.google = 'nuevo';
+  } catch (e) {
+    console.error(e);
+    D.google = 'error';
+  }
+  render();
+}
+// Sugerencia de usuario a partir del nombre de Google ("Martín Pérez" → "martinperez").
+const usuarioSugerido = u => (googleDe(u)?.displayName || u?.displayName || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9_.]/g, '').slice(0, 20);
+function vistaGoogle() {
+  if (D.google === 'chequeando' || !D.google) return cargando('Entrando con Google…');
+  const salir = `<div class="text-center"><button data-action="logout" class="inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold bg-slate-800/80 hover:bg-slate-700 text-slate-200 transition active:scale-[.98] shrink-0 text-slate-500">Salir</button></div>`;
+  if (D.google === 'error') return `
+    ${encabezado(ic('triangle-alert'), 'No pudimos terminar de entrar', 'Revisá la conexión y probá de nuevo.')}
+    <button data-action="google-reintentar" class="${BTN_OK} w-full">Probar de nuevo</button>
+    ${salir}`;
+  return `
+    ${encabezado(`<span class="inline-grid place-items-center w-16 h-16 rounded-2xl bg-white">${LOGO_GOOGLE.replace('w-5 h-5', 'w-9 h-9')}</span>`, '¡Hola! Elegí tu nombre de usuario', 'Es como te van a ver en los grupos. Después completás tu ficha.')}
+    ${card(`
+      <form data-form="google-usuario" class="space-y-3">
+        <input id="gu-usuario" name="usuario" required minlength="3" maxlength="20" pattern="[A-Za-z0-9_.]+" title="Letras, números, punto o guion bajo" autocapitalize="none" spellcheck="false" value="${esc(usuarioSugerido(D.user))}" placeholder="Nombre de usuario" class="${INPUT}">
+        <p class="text-xs text-slate-500">Letras, números, punto o guion bajo, sin espacios. Tu mail de Google (${esc(googleDe(D.user)?.email || '')}) queda para recuperar la cuenta y no lo ve nadie.</p>
+        ${CONFIG.publico ? `
+          <label class="flex items-start gap-2 text-sm text-slate-300">
+            <input name="acepto" type="checkbox" required class="mt-1 accent-emerald-500">
+            <span>Tengo 13 años o más y acepto los <a href="#/terminos" class="underline text-emerald-300">términos</a> y la <a href="#/privacidad" class="underline text-emerald-300">política de privacidad</a>.</span>
+          </label>` : ''}
+        <button class="${BTN_OK} w-full">Seguir</button>
+      </form>`)}
+    ${salir}`;
 }
 
 function vistaCompletar() {
@@ -2741,7 +3043,10 @@ function tarjetaHoy() {
             ${x.p.lugar ? `<p class="text-sm opacity-80 truncate">${ic('map-pin')} ${esc(x.p.lugar)}</p>` : ''}
           </div>
         </div>
-        <p class="mt-3 text-right text-xs font-bold opacity-80">${juego ? 'Ver en vivo' : 'Ver partido'} ${ic('chevron-right')}</p>
+        <div class="mt-3 flex items-center justify-between gap-2">
+          ${puedeCompartir(x.g, x.fase) ? botonCompartir(x.id, false) : '<span></span>'}
+          <p class="text-xs font-bold opacity-80">${juego ? 'Ver en vivo' : 'Ver partido'} ${ic('chevron-right')}</p>
+        </div>
       </div>`;
   }).join('');
 }
@@ -2786,7 +3091,7 @@ function tarjetaMisGrupos() {
                 <span class="block text-xs text-slate-400 truncate">${admin ? '<span class="text-[9px] font-black uppercase rounded px-1 py-0.5 mr-1 bg-emerald-500/15 text-emerald-300">Admin</span>' : ''}${esc(prox)}${agendaActiva(x) ? ' · ' + esc(textoAgenda(x.agenda).replace('Todos los ', '')) : ''}</span>
               </span>
             </button>
-            ${admin ? `<button data-action="administrar" data-gid="${g.id}" title="Administrar" aria-label="Administrar ${esc(x?.nombre || g.nombre)}" class="${BTN_ICONO} !w-9 !h-9">${ic('settings', '!w-5 !h-5')}</button>` : ''}
+            ${admin ? `<button data-action="administrar" data-gid="${g.id}" title="Administrar" aria-label="Administrar ${esc(x?.nombre || g.nombre)}" class="${BTN_ICONO} !w-9 !h-9 relative">${ic('settings', '!w-5 !h-5')}${D.pendPorGrupo?.[g.id] ? `<span class="absolute -top-1.5 -right-1.5 min-w-[1.2rem] h-[1.2rem] px-1 rounded-full bg-red-500 text-[11px] font-black text-white grid place-items-center">${D.pendPorGrupo[g.id]}</span>` : ''}</button>` : ''}
             <button data-action="cambiar-grupo" data-gid="${g.id}" aria-label="Entrar" class="${BTN_ICONO} !w-9 !h-9 !bg-emerald-500 !text-slate-950 hover:!bg-emerald-400">${ic('chevron-right', '!w-5 !h-5')}</button>
           </li>`;
       }).join('')}
@@ -2817,11 +3122,14 @@ function vistaInicio() {
 // Inicio: lo de hoy (o el próximo partido), mis grupos, pedidos y, abajo, los avisos.
 function panelInicio() {
   return `
+    ${tarjetaSolicitudes()}
+    ${tarjetaPrimerGrupo()}
     ${tarjetaHoy() || tarjetaProximo()}
-    ${tarjetaTemporada()}
-    ${tarjetaMisGrupos()}
+    ${tarjetaValoracion()}
     ${tarjetaPedidos()}
-    ${tarjetaNovedades()}`;
+    ${tarjetaMisGrupos()}
+    ${tarjetaNovedades()}
+    ${espacioPublicidad()}`;
 }
 
 // Avisos de mis grupos: el último a la vista y, tocando, el resto.
@@ -2838,21 +3146,67 @@ function tarjetaNovedades() {
 function tarjetaProximo() {
   const x = misPartidos().find(p => p.t && !p.viejo && !p.p.suspendido);
   if (!x) return (D.perfil.grupos || []).length ? card('<p class="text-sm text-slate-400">No hay partidos próximos en tus grupos. Cuando un admin cargue una fecha, aparece acá.</p>') : '';
-  const anotado = ['titular', 'suplente'].includes(x.estado);
+  const a = anuncioDe(x.g);
+  const estado = x.estado === 'titular' ? `<span class="shrink-0 text-xs font-bold rounded-full px-2.5 py-1 bg-emerald-500/15 text-emerald-300">${ic('circle-check')} Jugás</span>`
+    : x.estado === 'suplente' ? `<span class="shrink-0 text-xs font-bold rounded-full px-2.5 py-1 bg-amber-500/15 text-amber-300">Suplente S${x.sup}</span>`
+    : `<span class="shrink-0 text-xs font-bold rounded-full px-2.5 py-1 bg-slate-800 text-slate-300">No estás anotado</span>`;
+  const cuando = a.cuando || fechaLinda(x.p.fecha);
   return `
-    <div data-action="cambiar-grupo" data-gid="${x.id}" role="link" class="cursor-pointer rounded-2xl border border-slate-800 bg-slate-900/70 p-4 hover:border-slate-600 transition">
-      <p class="text-xs font-bold uppercase tracking-wider text-sky-300">Próximo partido</p>
-      <div class="flex items-center gap-3 mt-2">
-        ${fotoGrupo(x.g, 44)}
-        <div class="min-w-0 flex-1">
-          <p class="font-black text-lg leading-tight">${esc(cuantoFalta(x.p.fecha) || fechaLinda(x.p.fecha))} · ${esc(x.t.hora)}</p>
-          <p class="text-sm text-slate-300 truncate">${esc(x.nombre)}${x.p.lugar ? ' · ' + esc(x.p.lugar) : ''}</p>
-        </div>
-        ${anotado ? `<span class="text-xs font-bold rounded-full px-2 py-1 bg-emerald-500/15 text-emerald-300">${x.estado === 'titular' ? 'Titular' : 'Suplente S' + x.sup}</span>`
-          : `<span class="text-slate-500">${ic('chevron-right', '!w-5 !h-5')}</span>`}
+    <div data-action="cambiar-grupo" data-gid="${x.id}" role="link" class="cursor-pointer rounded-3xl border ${a.faltan ? 'border-amber-400/30 from-amber-400/10' : 'border-emerald-500/30 from-emerald-500/10'} bg-gradient-to-br via-slate-900/80 to-slate-900/80 p-4 shadow-lg shadow-black/20 active:scale-[.99] transition">
+      <div class="flex items-center justify-between gap-2">
+        <p class="text-xs font-black uppercase tracking-wider text-sky-300">Tu próximo partido</p>
+        ${estado}
       </div>
+      <p class="text-4xl font-black leading-none tracking-tight mt-2 ${a.faltan ? 'text-amber-300' : 'text-emerald-300'}">${a.faltan === 1 ? 'Falta 1' : a.faltan ? `Faltan ${a.faltan}` : '¡Completo!'}</p>
+      <p class="text-lg font-bold leading-snug mt-1.5">${esc(cuando[0].toUpperCase() + cuando.slice(1))}${x.p.lugar ? ` · ${esc(x.p.lugar)}` : ''}</p>
+      <div class="flex items-center gap-2 mt-3">
+        ${fotoGrupo(x.g, 28)}
+        <span class="flex-1 min-w-0 truncate text-sm text-slate-300">${esc(x.nombre)}</span>
+        <span class="text-sm font-bold text-slate-300">${a.anotados}<span class="text-slate-500">/${a.cupo}</span></span>
+      </div>
+      <div class="mt-2 h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full ${a.faltan ? 'bg-amber-400' : 'bg-emerald-500'}" style="width:${Math.min(100, a.anotados / a.cupo * 100)}%"></div></div>
+      ${puedeCompartir(x.g, x.fase) ? botonCompartir(x.id) : ''}
+      <p class="mt-3 text-center text-xs font-semibold text-slate-400">Tocá para ver el partido ${ic('chevron-right')}</p>
     </div>`;
 }
+
+// Inicio: tu valoración general (la de todos tus grupos) y tus números; lleva al perfil.
+function tarjetaValoracion() {
+  if (!(D.perfil.grupos || []).length) return '';
+  const c = statsCarrera();
+  if (!c) return '';
+  const nota = c.n && Number.isFinite(c.general) ? c.general : null;
+  return `
+    <a href="#/perfil" class="${CARD} !py-3 flex items-center gap-4 hover:border-slate-700 transition">
+      <span class="w-16 h-16 shrink-0 rounded-2xl grid place-items-center bg-slate-800 text-3xl font-black font-mono ${nota === null ? 'text-slate-500' : colorNota(nota)}">${nota === null ? '–' : nota.toFixed(1)}</span>
+      <span class="flex-1 min-w-0">
+        <span class="block text-xs font-bold uppercase tracking-wider text-slate-400">Tu valoración</span>
+        <span class="block text-sm text-slate-300">${c.n ? `Promedio de ${c.n} ${c.n === 1 ? 'voto' : 'votos'}${c.grupos > 1 ? ` en ${c.grupos} grupos` : ''}` : 'Todavía nadie te calificó'}</span>
+        ${c.pj ? `<span class="block text-sm"><b>${c.pj}</b> jugados · <b>${Math.round(c.pg / c.pj * 100)}%</b> ganados${c.estrellas ? ` · ⭐ ${c.estrellas}` : ''}</span>` : ''}
+        ${c.pj ? `<span class="flex gap-1 mt-1.5">${formaChips(c.partidos.slice(0, 5).reverse(), 'w-5 h-5 text-[10px]')}</span>` : ''}
+        ${c.asistencia ? `<span class="block text-xs text-amber-300 mt-1.5">📅 ${esc(c.asistencia.texto)}</span>` : ''}
+        ${c.dupla ? `<span class="block text-xs text-sky-300 ${c.asistencia ? '' : 'mt-1.5'} truncate">🤝 Mejor dupla: <b>${esc(c.dupla.nombre)}</b> (${c.dupla.pg} de ${c.dupla.pj})</span>` : ''}
+      </span>
+      ${ic('chevron-right', 'text-slate-500')}
+    </a>`;
+}
+
+// Sin grupos: el botón gigante para arrancar.
+function tarjetaPrimerGrupo() {
+  if ((D.perfil.grupos || []).length || (D.perfil.pendientes || []).length) return '';
+  return `
+    <button data-action="primer-grupo" class="w-full rounded-3xl p-6 text-left bg-gradient-to-br from-emerald-400 to-teal-500 text-slate-950 shadow-lg shadow-emerald-500/20 active:scale-[.99] transition">
+      <span class="text-5xl leading-none">⚽</span>
+      <span class="block text-2xl font-black mt-3">Armá tu primer partido</span>
+      <span class="block text-sm font-semibold opacity-80 mt-1">Creá tu grupo en un toque y pasale el link a tus amigos por WhatsApp.</span>
+      <span class="inline-flex items-center gap-1.5 mt-4 rounded-xl bg-slate-950 text-emerald-300 px-4 py-2.5 font-bold">${ic('plus')} Crear mi grupo</span>
+    </button>
+    <p class="text-center text-sm text-slate-400">¿Te pasaron un link? Abrilo y tocá <b>Solicitar unirme</b>.</p>`;
+}
+
+// Lugar reservado para un banner de publicidad, abajo de todo del Inicio. Por ahora vacío (no ocupa lugar):
+// cuando haya anuncios, se dibujan acá adentro.
+const espacioPublicidad = () => '<div id="lugar-publicidad" data-publicidad aria-hidden="true"></div>';
 
 // Mi perfil: "Mi ficha" (números de todos mis grupos) y "Configuración".
 function panelPerfil() {
@@ -2970,7 +3324,7 @@ function vistaPrincipal() {
     : t === 'jugadores' ? [jugadoresGrid()]
     : t === 'torneo' ? [cartelera(), vistaTorneo()]
     : t === 'amistoso' ? [cartelera(), vistaAmistoso()]
-    : [cartelera(), tarjetaDesafios(), tarjetasInvTG(), header(d), avisoTorneo(), tarjetaArbitro(), tarjetaAvisos(d), tarjetaPartido(), tarjetaResultadoPendiente(), tarjetaResultado(), avisoPendientes(), tarjetaMvp(), tarjetaFaltas(), miEstado(d), lista(d), tarjetaModos(), tarjetaPublico(), tarjetaUltimo(), tarjetaHistorialGrupo()];
+    : [cartelera(), tarjetaDesafios(), tarjetasInvTG(), header(d), avisoPendientes(), avisoTorneo(), tarjetaArbitro(), tarjetaAvisos(d), tarjetaPartido(), tarjetaResultadoPendiente(), tarjetaResultado(), tarjetaMvp(), tarjetaFaltas(), miEstado(d), lista(d), tarjetaModos(), tarjetaPublico(), tarjetaUltimo(), tarjetaHistorialGrupo()];
   return [topBar(), tabsGrupo(), tarjetaMail(), ...contenido, pie()].join('');
 }
 
@@ -3148,8 +3502,8 @@ function guia() {
   ]);
   const link = tira([
     [`${barraGrupo({ admin: true, marcarAdmin: true })}${tabsG('partido')}${fondoApp()}`, 'El <b>admin</b> toca ' + ic('settings') + ' <b>Administrar</b>, arriba a la derecha.', true],
-    [`${barraGrupo({ admin: true })}<div class="grid grid-cols-2 gap-0.5 mx-1.5 mt-1 rounded-lg bg-slate-800 p-0.5 text-center text-[8px] font-semibold"><span class="py-0.5 text-slate-400">Partido</span><span class="rounded py-0.5 bg-emerald-500 text-slate-950">Grupo</span></div><div class="flex-1 p-1.5">${tarjeta(`<p class="text-slate-300 font-semibold mb-1.5">${ic('ticket')} Link de invitación</p><div class="flex items-center gap-1"><span class="flex-1 truncate rounded bg-slate-950 px-1 py-1 font-mono text-[7px]">https://${SITIO}/#/unirse/…</span>${toca('<span class="rounded bg-emerald-500 text-slate-950 font-bold px-1.5 py-1">Copiar</span>')}</div>`)}</div>`, 'En la pestaña <b>Grupo</b>, toca <b>Copiar</b> en el link de invitación.', true],
-    [`<div class="flex-1 flex flex-col bg-[#efeae2]"><div class="bg-[#075e54] text-white px-2 py-2 font-semibold">⬅ Fulbo 🟢</div><div class="flex-1 p-2"><div class="ml-auto w-[105px] rounded-lg bg-[#d9fdd3] p-1.5 text-[8px]">Entren acá para anotarse ⚽<br><span class="text-blue-600 underline break-all">https://${SITIO}/#/unirse/…</span></div></div><div class="flex items-center gap-1 p-1.5"><span class="flex-1 rounded-full bg-white px-2 py-1 text-slate-400">Mantené apretado → Pegar</span>${toca('<span class="w-5 h-5 rounded-full bg-[#00a884] text-white grid place-items-center">➤</span>')}</div></div>`, 'Lo <b>pega</b> en el grupo de WhatsApp y lo manda. El que entra crea su cuenta y al admin le llega el pedido para <b>aceptarlo</b>.'],
+    [`${barraGrupo({ admin: true })}<div class="grid grid-cols-2 gap-0.5 mx-1.5 mt-1 rounded-lg bg-slate-800 p-0.5 text-center text-[8px] font-semibold"><span class="py-0.5 text-slate-400">Partido</span><span class="rounded py-0.5 bg-emerald-500 text-slate-950">Grupo</span></div><div class="flex-1 p-1.5">${tarjeta(`<p class="text-slate-300 font-semibold mb-1.5">${ic('ticket')} Link de invitación</p><div class="flex items-center gap-1"><span class="flex-1 truncate rounded bg-slate-950 px-1 py-1 font-mono text-[7px]">https://${SITIO}/#/p/…</span>${toca('<span class="rounded bg-emerald-500 text-slate-950 font-bold px-1.5 py-1">Copiar</span>')}</div>`)}</div>`, 'En la pestaña <b>Grupo</b>, toca <b>Copiar</b> en el link de invitación.', true],
+    [`<div class="flex-1 flex flex-col bg-[#efeae2]"><div class="bg-[#075e54] text-white px-2 py-2 font-semibold">⬅ Fulbo 🟢</div><div class="flex-1 p-2"><div class="ml-auto w-[105px] rounded-lg bg-[#d9fdd3] p-1.5 text-[8px]">Entren acá para anotarse ⚽<br><span class="text-blue-600 underline break-all">https://${SITIO}/#/p/…</span></div></div><div class="flex items-center gap-1 p-1.5"><span class="flex-1 rounded-full bg-white px-2 py-1 text-slate-400">Mantené apretado → Pegar</span>${toca('<span class="w-5 h-5 rounded-full bg-[#00a884] text-white grid place-items-center">➤</span>')}</div></div>`, 'Lo <b>pega</b> en el grupo de WhatsApp y lo manda. El que entra crea su cuenta y al admin le llega el pedido para <b>aceptarlo</b>.'],
   ]);
   const marcador = (a, b, cargar) => `<div class="flex items-center gap-1 rounded-lg bg-slate-800 px-1.5 py-1">${camiseta(a, 16)}<span class="flex-1">${a === '#1d4ed8' ? 'Xeneizes' : 'Rojo'}</span>${cargar ? toca('<span class="rounded bg-emerald-500/20 text-emerald-300 font-bold px-1.5 py-0.5">✏️ Cargar</span>') : '<span class="rounded bg-slate-950 font-mono font-black text-amber-300 px-1.5 py-0.5">2-1</span>'}<span class="flex-1 text-right">${b === '#7dd3fc' ? 'La Academia' : 'Verde'}</span>${camiseta(b, 16, '', '#f1f5f9', 'bastones')}</div>`;
   const torneo = tira([
@@ -3314,6 +3668,7 @@ function vistaReglas() {
       'Los primeros en anotarse hasta llenar el cupo son <b>titulares</b>. Los que llegan después quedan de <b>suplentes</b> (S1, S2…), en orden de llegada.',
       'Si no podés ir, tocá <b>Me bajo</b> lo antes posible: entra automáticamente el S1. <b>Bajarse avisando no cuenta como falta.</b>',
       'Con <b>Copiar para WhatsApp</b> mandás la lista al grupo.',
+      'Arriba de todo está el <b>anuncio</b> del partido: cuántos faltan, cuándo y dónde. Con <b>Compartir</b> mandás el aviso con el link a WhatsApp o adonde quieras (también está en el Inicio).',
       'Si viene alguien sin la app, un admin toca <b>Agregar invitado</b> abajo de la lista: lo carga con nombre, posición y nivel, o lo anota con un toque si ya vino otras veces.',
       'Arriba aparecen los <b>avisos importantes</b>: si alguien se bajó, si faltan jugadores para hoy o mañana, o si el partido se <b>suspendió</b>. Todos quedan en la <b>' + ic('bell') + ' campanita</b> de arriba (el número rojo son los que no viste) y desde ahí activás las notificaciones al celu.',
       'Podés <b>instalar Fulbo como app</b> (mirá la guía de arriba).',
@@ -3413,8 +3768,11 @@ function vistaReglas() {
       'En <b>Perfil</b> (abajo) está <b>Mi ficha</b>, con tus números de todos los grupos, y en <b>Configuración</b> editás tu foto, edad, posición y de qué cuadro sos.',
       'Si te lesionaste, tocá <b>🤕 Estoy lesionado</b> en Perfil → Configuración y te aparece un 🤕 al lado del nombre en todas las listas. Solo vos la podés poner y sacar (con <b>Ya me recuperé</b>).',
       'La sesión dura 30 días; después te pide entrar de nuevo.',
+      'También podés <b>entrar con Google</b>. Si ya tenías cuenta y tu mail de recuperación confirmado es el de Google, entrás a tu cuenta de siempre. Si no, la vinculás desde <b>Perfil → Configuración → Tu cuenta</b>.',
       '¿Te olvidaste la contraseña? En la pantalla de entrar tocá <b>¿Te olvidaste la contraseña?</b> y te mandamos un link a tu mail. Para eso tenés que tener el mail cargado y confirmado en <b>Tu cuenta</b>: sin mail no se puede recuperar.',
-      'El grupo es privado: para entrar hace falta el link de invitación y que <b>un admin te acepte</b>. No lo compartas fuera del grupo.',
+      'El grupo es privado: para entrar hace falta el link de invitación y que <b>un admin te acepte</b>.',
+      'El link muestra una <b>vista previa</b> del partido a cualquiera: nombre del grupo, día, hora, cancha y cuántos faltan. Nunca quiénes juegan. Desde ahí se toca <b>Solicitar unirme</b> (si no tenés cuenta, la creás y volvés al mismo partido con la solicitud enviada). Si ya sos del grupo, el link te anota directo.',
+      'A los admins les aparece un globito rojo con las <b>solicitudes pendientes</b>, en el Inicio y arriba del partido.',
       'En <b>Inicio</b> ves el partido de hoy (o el próximo) y tus grupos; tocá uno para entrar y volvé con la flecha de arriba. En <b>Calendario</b> ves las fechas de todos tus grupos por mes o semana, si se te pisan dos horarios, y las podés <b>agendar</b> en el calendario del celu.',
     ])}
     ${pie()}`;
@@ -3559,13 +3917,21 @@ function header(d) {
   const chip = 'inline-flex items-center gap-1.5 rounded-lg bg-slate-800/70 border border-slate-700/60 px-2.5 py-1';
   const editaFecha = esAdmin();
   const mapa = p.lugar ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([p.lugar, D.grupo.ciudad?.nombre].filter(Boolean).join(', '))}` : '';
+  // El anuncio, lo primero que se ve: "Faltan 2 · mañana 21 h · Cancha X" y el botón para avisar.
+  const a = anuncioDe(D.grupo);
+  const fase = fasePartido();
+  const titular = !p.fecha ? 'Sin fecha todavía' : p.suspendido ? '🚫 Suspendido' : fase === 'enjuego' ? '⚽ Se está jugando' : fase === 'terminado' ? '🏁 Ya se jugó'
+    : faltan === 1 ? 'Falta 1' : faltan > 1 ? `Faltan ${faltan}` : '¡Completo!';
+  const colorTitular = !p.fecha || ['enjuego', 'terminado'].includes(fase) ? 'text-slate-100' : p.suspendido ? 'text-red-300' : faltan > 0 ? 'text-amber-300' : 'text-emerald-300';
+  const detalle = p.fecha ? [a.cuando, p.lugar].filter(Boolean).join(' · ') : editaFecha ? 'Poné la fecha para que se anoten' : 'Cuando el admin ponga la fecha, aparece acá';
   return `
-    <div>
+    <div class="rounded-3xl border ${p.suspendido ? 'border-red-500/30 from-red-500/10' : faltan > 0 ? 'border-amber-400/30 from-amber-400/10' : 'border-emerald-500/30 from-emerald-500/10'} bg-gradient-to-br via-slate-900/80 to-slate-900/80 p-4 shadow-lg shadow-black/20">
       <div class="flex items-start justify-between gap-4">
         <div class="min-w-0">
-          <h1 class="text-3xl font-black tracking-tight">${esc(p.titulo || 'Fulbo ⚽')}</h1>
-          <p class="text-xs font-semibold text-emerald-300/80 mt-0.5">${modalidadDe(d.cupo)}</p>
-          <div class="mt-2 flex flex-wrap gap-1.5 text-sm">
+          <h1 class="text-xs font-black uppercase tracking-wider text-slate-400 truncate">${esc(p.titulo || 'Fulbo ⚽')} <span class="text-emerald-300/80">· ${modalidadDe(d.cupo)}</span></h1>
+          <p class="text-4xl font-black leading-none tracking-tight mt-1.5 ${colorTitular}">${titular}</p>
+          <p class="text-lg font-bold leading-snug mt-1.5 text-slate-100">${esc(detalle)}</p>
+          <div class="mt-3 flex flex-wrap gap-1.5 text-sm">
             ${fecha ? `<${editaFecha ? 'button data-action="editar-fecha" title="Cambiar fecha, hora o lugar"' : 'span'} class="${chip} ${editaFecha ? 'hover:border-slate-500' : ''}">${ic('calendar', 'text-slate-400')} <b class="font-semibold text-slate-100">${esc(fecha[0].toUpperCase() + fecha.slice(1))}</b>${falta ? `<span class="text-[11px] font-semibold rounded px-1.5 py-0.5 bg-emerald-500/15 text-emerald-300">${falta}</span>` : ''}${editaFecha ? ic('pencil', 'text-slate-500 !w-3.5 !h-3.5') : ''}</${editaFecha ? 'button' : 'span'}>`
               : editaFecha ? `<button data-action="editar-fecha" class="${chip} border-dashed border-emerald-500/50 text-emerald-300 hover:border-emerald-400">${ic('calendar-plus')} <b class="font-semibold">Poner fecha</b></button>` : ''}
             ${p.cuando ? `<${editaFecha ? 'button data-action="editar-fecha" title="Cambiar fecha, hora o lugar"' : 'span'} class="${chip} ${editaFecha ? 'hover:border-slate-500' : ''}">${ic('clock', 'text-slate-400')} <b class="font-semibold text-slate-100">${esc(p.cuando)}</b></${editaFecha ? 'button' : 'span'}>` : ''}
@@ -3575,14 +3941,15 @@ function header(d) {
         </div>
         <div class="text-right shrink-0">
           <div class="text-3xl font-black ${faltan <= 0 ? 'text-emerald-400' : ''}">${d.titulares.length}<span class="text-slate-500 text-xl">/${d.cupo}</span></div>
-          <div class="text-xs text-slate-400">${faltan > 0 ? `faltan ${faltan}` : '¡completo!'}</div>
+          <div class="text-xs text-slate-400">confirmados</div>
         </div>
       </div>
       <div class="mt-3 h-2 rounded-full bg-slate-800 overflow-hidden">
-        <div class="h-full bg-emerald-500 transition-all" style="width:${Math.min(100, (d.titulares.length / d.cupo) * 100)}%"></div>
+        <div class="h-full ${faltan > 0 ? 'bg-amber-400' : 'bg-emerald-500'} transition-all" style="width:${Math.min(100, (d.titulares.length / d.cupo) * 100)}%"></div>
       </div>
-      ${indicadorClima()}
-    </div>`;
+      ${puedeCompartir(D.grupo, fase) ? botonCompartir(D.gid) : ''}
+    </div>
+    ${indicadorClima()}`;
 }
 
 function miEstado(d) {
@@ -4067,10 +4434,10 @@ function avisoPendientes() {
   if (!esAdmin() || !D.pendientes.length) return '';
   const n = D.pendientes.length;
   return `
-    <a href="#/admin" class="flex items-center gap-3 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-3 hover:bg-emerald-500/15 transition">
-      ${ic('user-plus', 'text-emerald-300 !w-5 !h-5')}
-      <span class="flex-1 text-sm"><b>${n} ${n === 1 ? 'persona quiere' : 'personas quieren'} entrar</b> al grupo</span>
-      <span class="${BTN_CHIP}">Revisar ${ic('chevron-right')}</span>
+    <a href="#/admin" class="flex items-center gap-3 rounded-2xl border border-red-500/40 bg-red-500/10 p-3 hover:bg-red-500/15 transition">
+      <span class="relative shrink-0">${ic('user-plus', 'text-red-300 !w-6 !h-6')}<span class="absolute -top-2 -right-2 min-w-[1.2rem] h-[1.2rem] px-1 rounded-full bg-red-500 text-[11px] font-black text-white grid place-items-center">${n}</span></span>
+      <span class="flex-1 text-sm"><b>${n === 1 ? '1 solicitud pendiente' : `${n} solicitudes pendientes`}</b><span class="block text-slate-400">${n === 1 ? 'Alguien quiere' : 'Quieren'} entrar al grupo</span></span>
+      <span class="${BTN_CHIP} !bg-red-500 !text-white">Revisar ${ic('chevron-right')}</span>
     </a>`;
 }
 
@@ -6633,7 +7000,47 @@ function statsCarrera() {
   // Goles: solo de los partidos donde se cargó quién los hizo.
   const conGol = partidos.filter(p => p.goles !== null);
   const goles = conGol.reduce((t, p) => t + p.goles, 0);
-  return { partidos, pj, pg, pe: cuenta('E'), pp: cuenta('P'), racha, estrellas, n, grupos, prom, general, goles, pjGoles: conGol.length };
+  return { partidos, pj, pg, pe: cuenta('E'), pp: cuenta('P'), racha, estrellas, n, grupos, prom, general, goles, pjGoles: conGol.length,
+    asistencia: rachaAsistencia(uid), dupla: mejorDupla(uid, partidos) };
+}
+
+// Racha de asistencia: fechas seguidas (con resultado cargado) en las que jugué, contando
+// desde la última. Me quedo con la mejor de mis grupos. Si todas caen el mismo día de la
+// semana dice "8 jueves seguidos"; si no, "8 fechas seguidas".
+function rachaAsistencia(uid) {
+  let mejor = null;
+  for (const [gid, g] of Object.entries(carrera.grupos || {})) {
+    const fechas = [...g.resultados].filter(x => x.fecha).sort((a, b) => b.fecha.localeCompare(a.fecha));
+    let n = 0;
+    while (n < fechas.length && ['A', 'B', 'SA', 'SB'].some(k => (fechas[n][k] || []).includes(uid))) n++;
+    if (n < 2 || (mejor && mejor.n >= n)) continue;
+    const dias = new Set(fechas.slice(0, n).map(x => new Date(x.fecha + 'T12:00').getDay()));
+    const nombre = D.misGrupos[gid]?.nombre || D.perfil.grupos.find(x => x.id === gid)?.nombre || 'Grupo';
+    mejor = { n, gid, nombre, texto: dias.size === 1 ? `${n} ${DIAS_PLURAL[[...dias][0]]} seguidos` : `${n} fechas seguidas` };
+  }
+  return mejor;
+}
+
+// Mi mejor dupla: con quién gano más veces cuando estamos en el mismo equipo.
+// Pide al menos 3 partidos juntos; desempata por cantidad de partidos.
+function mejorDupla(uid, partidos) {
+  const juntos = {};
+  for (const p of partidos) {
+    const equipo = new Set([...(p.x[p.e] || []), ...(p.x['S' + p.e] || [])]);
+    equipo.delete(uid);
+    for (const id of equipo) {
+      const j = juntos[id] ||= { id, pj: 0, pg: 0, nombre: '' };
+      j.pj++;
+      if (p.r === 'G') j.pg++;
+      j.nombre ||= p.x.nombres?.[id] || '';
+    }
+  }
+  const mejor = Object.values(juntos).filter(j => j.pj >= 3 && j.pg > 0)
+    .sort((a, b) => b.pg / b.pj - a.pg / a.pj || b.pj - a.pj)[0];
+  if (!mejor) return null;
+  if (!mejor.nombre) try { mejor.nombre = jugador(mejor.id)?.usuario; } catch { /* invitado de otro grupo */ }
+  mejor.nombre ||= 'un compañero';
+  return mejor;
 }
 const COLOR_FORMA = { G: 'bg-emerald-500 text-slate-950', E: 'bg-slate-500 text-white', P: 'bg-red-500 text-white' };
 const formaChips = (ps, cls = 'w-6 h-6 text-xs') => ps.map(p => `<span title="${esc(fechaLinda(p.x.fecha))} · ${esc(p.nombre)}" class="${cls} rounded-md grid place-items-center font-black ${COLOR_FORMA[p.r]}">${p.r}</span>`).join('');
@@ -6682,7 +7089,19 @@ function miFicha() {
         <div class="flex items-center justify-between gap-3 mt-3">
           <p class="text-sm text-slate-300"><b>${Math.round(c.pg / c.pj * 100)}%</b> ganados${c.racha >= 2 ? ` · 🔥 <b>${c.racha}</b> seguidos` : ''}${c.pjGoles ? `<br>⚽ <b>${c.goles}</b> ${c.goles === 1 ? 'gol' : 'goles'} · ${(c.goles / c.pjGoles).toFixed(1)} por partido` : ''}</p>
           <div class="flex gap-1" aria-label="Últimos partidos">${formaChips(c.partidos.slice(0, 5).reverse())}</div>
-        </div>`
+        </div>
+        ${c.asistencia || c.dupla ? `<div class="grid gap-2 mt-3 ${c.asistencia && c.dupla ? 'grid-cols-2' : ''}">
+          ${c.asistencia ? `<div class="rounded-xl bg-amber-400/10 border border-amber-400/20 p-3">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-amber-300">📅 Asistencia</p>
+            <p class="text-lg font-black leading-tight mt-0.5">${esc(c.asistencia.texto)}</p>
+            <p class="text-xs text-slate-400 truncate">sin faltar en ${esc(c.asistencia.nombre)}</p>
+          </div>` : ''}
+          ${c.dupla ? `<div class="rounded-xl bg-sky-400/10 border border-sky-400/20 p-3">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-sky-300">🤝 Tu mejor dupla</p>
+            <p class="text-lg font-black leading-tight mt-0.5 truncate">${esc(c.dupla.nombre)}</p>
+            <p class="text-xs text-slate-400">${c.dupla.pg} de ${c.dupla.pj} ganados juntos (${Math.round(c.dupla.pg / c.dupla.pj * 100)}%)</p>
+          </div>` : ''}
+        </div>` : ''}`
       : '<p class="text-sm text-slate-400 mt-1">Todavía no jugaste partidos con resultado cargado. Cuando el admin cargue quién ganó, acá vas a ver tus números.</p>'}`)}
     ${c.pj ? card(`
       <h2 class="font-bold mb-1">${ic('clipboard-list', 'text-sky-400')} Partidos jugados</h2>
@@ -6767,20 +7186,6 @@ function modalFicha() {
 }
 
 // Inicio: tus números en una línea (tocando, vas a tu ficha).
-function tarjetaTemporada() {
-  const c = statsCarrera();
-  if (!c?.pj) return '';
-  return `
-    <a href="#/perfil" class="${CARD} !py-3 flex items-center gap-3 hover:border-slate-700">
-      <span class="flex-1 min-w-0 text-sm">
-        <span class="block text-xs font-bold uppercase tracking-wider text-slate-400">Tus números</span>
-        <span class="block truncate"><b>${c.pj}</b> jugados · <b>${Math.round(c.pg / c.pj * 100)}%</b> ganados${c.estrellas ? ` · ⭐ ${c.estrellas}` : ''}</span>
-      </span>
-      <span class="flex gap-1">${formaChips(c.partidos.slice(0, 5).reverse(), 'w-5 h-5 text-[10px]')}</span>
-      ${ic('chevron-right', 'text-slate-500')}
-    </a>`;
-}
-
 // Grupo: todas las fechas con resultado, quién ganó, el mejor de cada una y los equipos.
 function tarjetaHistorialGrupo() {
   if (!D.resultados.length && !D.mvps.length) return '';
@@ -7009,7 +7414,7 @@ function renderModal() {
   if (ui.modal === 'equipo' && !(ctxT().t?.equipos?.[ui.eqI] && puedeEditarEquipo(ctxT().t, ui.eqI))) ui.modal = null;
   if (ui.modal === 'reemplazar' && ui.reemplazar && !D.grupo.anotados.includes(ui.reemplazar)) ui.reemplazar = null;
   return ui.modal === 'mvp-votar' ? modalVotarMvp() : ui.modal === 'mvp-editar' ? modalEditarMvp()
-    : ui.modal === 'faltas' ? modalFaltas() : ui.modal === 'reemplazar' ? modalReemplazar() : ui.modal === 'avisos' ? modalAvisos() : ui.modal === 'calificar' ? modalCalificar() : ui.modal === 'bajar' ? modalBajar() : ui.modal === 'foto' ? modalFoto() : ui.modal === 'recalificar' ? modalRecalificar() : ui.modal === 'ficha' ? modalFicha() : ui.modal === 'instalar' ? modalInstalar() : ui.modal === 'cancha' ? modalCancha() : ui.modal === 'fecha' ? modalFecha() : ui.modal === 'torneo-res' ? modalTorneoResultado() : ui.modal === 'arbitro' ? modalArbitro() : ui.modal === 'acciones-partido' ? modalAccionesPartido() : ui.modal === 'invitado' ? modalInvitado() : ui.modal === 'equipo' ? modalEquipo() : '';
+    : ui.modal === 'faltas' ? modalFaltas() : ui.modal === 'reemplazar' ? modalReemplazar() : ui.modal === 'avisos' ? modalAvisos() : ui.modal === 'calificar' ? modalCalificar() : ui.modal === 'bajar' ? modalBajar() : ui.modal === 'foto' ? modalFoto() : ui.modal === 'recalificar' ? modalRecalificar() : ui.modal === 'ficha' ? modalFicha() : ui.modal === 'instalar' ? modalInstalar() : ui.modal === 'cancha' ? modalCancha() : ui.modal === 'fecha' ? modalFecha() : ui.modal === 'torneo-res' ? modalTorneoResultado() : ui.modal === 'arbitro' ? modalArbitro() : ui.modal === 'acciones-partido' ? modalAccionesPartido() : ui.modal === 'invitado' ? modalInvitado() : ui.modal === 'compartir' ? modalCompartir() : ui.modal === 'equipo' ? modalEquipo() : '';
 }
 
 const avisoCalificaciones = `
@@ -7378,7 +7783,7 @@ function render() {
   renderVistas();
   pintar($('#nav'), navInferior());
   const listo = D.user && D.perfil && D.grupo && D.miembros?.[miUid()];
-  pintar($('#modal'), modalVs() || (listo ? renderModal() : D.perfil && ui.modal === 'avisos' ? modalAvisos() : D.perfil && ui.modal === 'foto' ? modalFoto() : D.perfil && ui.modal === 'ficha' ? modalFicha() : D.perfil && ui.modal === 'instalar' ? modalInstalar() : ''));
+  pintar($('#modal'), modalVs() || (listo ? renderModal() : D.perfil && ui.modal === 'avisos' ? modalAvisos() : D.perfil && ui.modal === 'compartir' ? modalCompartir() : D.perfil && ui.modal === 'foto' ? modalFoto() : D.perfil && ui.modal === 'ficha' ? modalFicha() : D.perfil && ui.modal === 'instalar' ? modalInstalar() : ''));
   activarCargaPerezosa();
   sumarGoles();
   filtrarCuadros();
@@ -7393,7 +7798,10 @@ function render() {
     asegurarEquipos();
     asegurarPedidoUnico();
     asegurarLimiteCupo();
+    cuidarPrevia();
+    anotarAlEntrar();
   }
+  suscribirPendientesInicio();
 }
 
 function renderVistas() {
@@ -7404,12 +7812,22 @@ function renderVistas() {
   if (location.hash === '#/privacidad') return pintar(el, vistaPrivacidad());
   const link = location.hash.match(/^#\/(clave|verificar)\/([A-Za-z0-9_-]+)$/);
   if (link) return pintar(el, link[1] === 'clave' ? vistaNuevaClave(link[2]) : vistaVerificar(link[2]));
+  // Link del partido: sin cuenta se ve la vista previa; con cuenta, si sos del grupo te anotás directo.
+  const pv = location.hash.match(/^#\/p\/([a-z0-9]{16,40})$/);
+  if (pv && !D.user) return pintar(el, vistaPrevia(pv[1]));
   if (!D.user && verPortada()) return pintar(el, vistaPortada()), animarPortada();
   if (!D.user) return pintar(el, vistaLogin()), actualizarAvisoUsuario();
+  if (!cuentaFulbo(D.user)) return pintar(el, vistaGoogle());
   if (D.perfil === undefined || (D.registrando && !D.perfil)) return pintar(el, cargando(D.registrando ? 'Creando tu cuenta…' : undefined));
   if (!D.perfil) return pintar(el, vistaCompletar());
   const actualizar = pendienteActualizar();
   if (actualizar) return pintar(el, actualizar === 'cargando' ? cargando() : vistaActualizar());
+  if (pv) {
+    const gid = grupoConPrevia(pv[1]);
+    if (gid === undefined) return pintar(el, cargando());
+    if (gid) { queueMicrotask(() => entrarYAnotarme(gid)); return pintar(el, cargando()); }
+    return pintar(el, vistaPrevia(pv[1]));
+  }
   const vs = location.hash.match(/^#\/vs\/([A-Za-z0-9]+)$/);
   if (vs) return pintar(el, vistaVs(vs[1]));
   if (['#/inicio', '#/perfil', '#/grupos', '#/calendario'].includes(location.hash) || !D.gid) return pintar(el, vistaInicio());
@@ -7490,6 +7908,26 @@ function sacarDeLugar(id) {
 
 const acciones = {
   tab: ({ tab }) => { ui.tab = tab; ui.foto = null; render(); },
+  google: async () => {
+    guardado.set(CLAVE_ACTUALIZAR, null);
+    try {
+      await A.signInWithPopup(auth, proveedorGoogle());
+      evento('login', { method: 'google' });
+    } catch (e) {
+      // Donde no se pueden abrir ventanas (algunas apps instaladas), se va a Google y vuelve.
+      if (['auth/popup-blocked', 'auth/operation-not-supported-in-this-environment'].includes(e.code)) return A.signInWithRedirect(auth, proveedorGoogle());
+      if (!['auth/popup-closed-by-user', 'auth/cancelled-popup-request', 'auth/user-cancelled'].includes(e.code)) toast('❌ ' + msgError(e));
+    }
+  },
+  'google-reintentar': () => D.user && chequearGoogle(D.user),
+  'vincular-google': async () => {
+    const ok = await act(async () => {
+      await A.linkWithPopup(D.user, proveedorGoogle());
+      await D.user.reload();
+    }, '🔗 Listo: desde ahora también entrás con Google');
+    if (ok && !cuentaFulbo(D.user)) chequearGoogle(D.user);
+    render();
+  },
   'ir-login': ({ tab }) => { ui.tab = tab; ui.foto = null; location.hash = '#/entrar'; },
   'ver-pass': () => { ui.verPass = !ui.verPass; render(); },
   'mvp-votar': () => { ui.modal = 'mvp-votar'; render(); },
@@ -7919,7 +8357,9 @@ const acciones = {
   'copiar-invitacion': () => copiar(`⚽ Sumate al grupo *${D.grupo.nombre}* para anotarte al fulbo:\n${linkInvitacion()}`, '📋 Link copiado'),
   'nuevo-codigo': async () => {
     if (!await confirmar('¿Generar un link nuevo? El actual deja de funcionar (los que ya están en el grupo siguen adentro).')) return;
-    actualizarGrupo(s => { s.codigo = genId(12); }, '🎟️ Link nuevo generado');
+    // Link nuevo: otra vista previa (la vieja se borra) y otro código para los links viejos.
+    if (!D.grupo.previa) return actualizarGrupo(s => { s.codigo = genId(12); }, '🎟️ Link nuevo generado');
+    act(() => crearPrevia(D.grupo.previa), '🎟️ Link nuevo generado');
   },
   armar: ({ modo }) => actualizarGrupo(s => {
     rearmar(s, modo);
@@ -8147,6 +8587,13 @@ const acciones = {
   'mas-hist': () => { ui.histLim = (ui.histLim || 10) + 10; render(); },
   'mas-partidos': () => { ui.partidosLim = (ui.partidosLim || 10) + 10; render(); },
   'mas-cal': () => { ui.calLimite = (ui.calLimite || 10) + 10; render(); },
+  'primer-grupo': () => {
+    ui.sumarse = 'crear';
+    render();
+    const i = document.getElementById('g-nombre');
+    i?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    i?.focus();
+  },
   sumarse: ({ que }) => { ui.sumarse = ui.sumarse === que ? null : que; render(); },
   'toggle-aprobacion': () => actualizarGrupo(s => { s.aprobacion = s.aprobacion === false; }, D.grupo.aprobacion === false ? '🔒 Ahora los nuevos necesitan que un admin los acepte' : 'Ahora cualquiera con el link entra directo'),
   'reenviar-mail': () => act(() => api('reenviar', {}, urlCuenta()), '📧 Te lo mandamos de nuevo'),
@@ -8176,6 +8623,22 @@ const acciones = {
     }, prox ? `🗓️ Lista nueva para el ${fechaLinda(prox.fecha)}` : '🗓️ Lista nueva');
   },
   'nuevo-invitado': () => { if (esAdmin()) { ui.modal = 'invitado'; render(); } },
+  'previa-unirme': ({ pid }) => {
+    if (D.user && D.perfil) return pedirUnirmePrevia(pid);
+    guardado.set(LS + 'inv', 'p:' + pid);
+    ui.tab = 'registro';
+    location.hash = '#/entrar';
+  },
+  compartir: ({ gid }) => {
+    const g = gid === D.gid && D.grupo ? D.grupo : D.misGrupos[gid];
+    if (g) compartir(textoCompartir(gid, g));
+  },
+  compartido: ({ como }) => {
+    evento('compartir', { como });
+    if (como === 'copiar') copiar(ui.compartir || '', '📋 Mensaje copiado. Pegalo en el grupo');
+    ui.modal = null;
+    render();
+  },
   'anotar-invitado': ({ id }) => {
     ui.modal = null;
     actualizarGrupo(s => { if (s.invitados[id] && !s.anotados.includes(id)) s.anotados.push(id); }, `${jugador(id)?.usuario || 'Invitado'} anotado`);
@@ -8429,10 +8892,25 @@ const formularios = {
       await A.updatePassword(D.user, f.get('pass'));
     }, '🔐 Contraseña cambiada');
   },
+  'google-usuario': async f => {
+    const usuario = f.get('usuario').trim();
+    if (!/^[A-Za-z0-9_.]{3,20}$/.test(usuario)) return toast('El usuario puede tener letras, números, punto o guion bajo (3 a 20)');
+    if (esInsulto(usuario.replace(/[_.]/g, ' '))) return toast(MSJ_INSULTO);
+    if (CONFIG.publico && !f.get('acepto')) return toast('Tenés que aceptar los términos y la privacidad');
+    const ok = await act(async () => {
+      await api('google-usuario', { usuario }, urlCuenta());
+      await D.user.getIdToken(true);
+      await D.user.reload();
+    });
+    if (ok) { D.google = null; evento('sign_up', { method: 'google' }); render(); }
+    return ok;
+  },
   'borrar-cuenta': async f => {
     if (f.get('texto').trim().toUpperCase() !== 'BORRAR') return toast('Escribí BORRAR para confirmar');
     const ok = await act(async () => {
-      await A.reauthenticateWithCredential(D.user, A.EmailAuthProvider.credential(D.user.email, f.get('pass')));
+      // Con contraseña, la contraseña; si entra solo con Google, que confirme con Google.
+      if (tieneClave(D.user)) await A.reauthenticateWithCredential(D.user, A.EmailAuthProvider.credential(D.user.email, f.get('pass')));
+      else await A.reauthenticateWithPopup(D.user, proveedorGoogle());
       await D.user.getIdToken(true);
       await api('borrar-cuenta', {}, urlCuenta());
       guardado.set(CLAVE_ACTUALIZAR, null);
@@ -8475,6 +8953,9 @@ const formularios = {
     actualizarGrupo(s => { s.arbitro = { id: id || null, nombre }; }, `🟨 Dirige ${nombre}`);
   },
   unirse: f => {
+    // Link del partido (#/p/…): abre la vista previa, donde se pide entrar (o se anota, si ya es del grupo).
+    const pv = f.get('link').match(/#\/p\/([a-z0-9]{16,40})/);
+    if (pv) { location.hash = '#/p/' + pv[1]; return true; }
     const m = f.get('link').match(/unirse\/([^/\s]+)\/([^/\s#?]+)/);
     if (!m) return toast('Ese no parece un link de invitación');
     if (D.perfil.grupos?.some(g => g.id === m[1])) { acciones['cambiar-grupo']({ gid: m[1] }); return true; }

@@ -103,11 +103,19 @@ async function avisarAdmins(gid, g, titulo, texto) {
   await getMessaging().sendEachForMulticast({ tokens, webpush: { data: { titulo, texto, link: 'https://fulbo5.com/', tag: 'solicitud' } } }).catch(e => console.error(e));
 }
 
-async function unirse({ gid, codigo }, uid) {
+// Link del partido (#/p/{previa}): de qué grupo es lo dice previas/{previa}/dueno/grupo, que no lee nadie desde la página.
+async function grupoDePrevia(previa) {
+  if (typeof previa !== 'string' || !/^[a-z0-9]{16,40}$/.test(previa)) return null;
+  const gid = (await db.doc(`previas/${previa}/dueno/grupo`).get()).data()?.gid;
+  return typeof gid === 'string' ? gid : null;
+}
+
+async function unirse({ gid, codigo, previa }, uid) {
   const gref = db.doc(`grupos/${gid}`), uref = db.doc(`usuarios/${uid}`);
   const [gs, us] = await Promise.all([gref.get(), uref.get()]);
   const g = gs.data();
-  if (!g || typeof codigo !== 'string' || codigo !== g.codigo) throw new ErrorApi(403, 'El link de invitación no es válido o ya lo cambiaron. Pedile uno nuevo al admin.');
+  const valido = previa ? g?.previa === previa : typeof codigo === 'string' && codigo === g?.codigo;
+  if (!g || !valido) throw new ErrorApi(403, 'El link de invitación no es válido o ya lo cambiaron. Pedile uno nuevo al admin.');
   if ((g.baneados || []).includes(uid)) throw new ErrorApi(403, 'No podés entrar a este grupo.');
   const p = us.data();
   if (!p) throw new ErrorApi(400, 'Primero completá tu ficha');
@@ -118,6 +126,8 @@ async function unirse({ gid, codigo }, uid) {
     await uref.update({ grupos: FieldValue.arrayUnion(grupo) });
     return { estado: 'miembro', ...grupo };
   }
+  // Si ya lo había pedido, no se le vuelve a avisar al admin.
+  if ((await db.doc(`grupos/${gid}/pendientes/${uid}`).get()).exists) return { estado: 'pendiente', ...grupo };
   await db.doc(`grupos/${gid}/pendientes/${uid}`).set({ ...datosFicha(p), ts: Date.now() });
   await uref.update({ pendientes: FieldValue.arrayUnion(grupo) });
   await avisarAdmins(gid, g, `🙋 ${p.usuario} quiere entrar`, `Al grupo ${g.nombre}. Aceptalo o rechazalo desde la app.`);
@@ -155,6 +165,11 @@ export default async function handler(req, res) {
     const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {};
     const token = (req.headers.authorization || '').replace(/^Bearer /, '');
     const { uid } = await auth.verifyIdToken(token).catch(() => { throw new ErrorApi(401, 'Sesión inválida, volvé a entrar'); });
+    if (body.accion === 'unirse' && body.previa) {
+      const g = await grupoDePrevia(body.previa);
+      if (!g) throw new ErrorApi(403, 'El link de invitación no es válido o ya lo cambiaron. Pedile uno nuevo al admin.');
+      body.gid = g;
+    }
     const gid = String(body.gid || '');
     if (!/^[a-z0-9-]{3,40}$/i.test(gid)) throw new ErrorApi(400, 'Grupo inválido');
     if (body.accion === 'unirse') return res.status(200).json(await unirse(body, uid));

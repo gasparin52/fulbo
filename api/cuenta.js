@@ -153,7 +153,7 @@ async function limitarIp(req) {
     tx.set(ref, vigente ? { n: d.n + 1, desde: d.desde } : { n: 1, desde: ahora });
   });
 }
-const CON_LIMITE = ['olvide', 'nueva-clave', 'verificar', 'mail', 'reenviar'];
+const CON_LIMITE = ['olvide', 'nueva-clave', 'verificar', 'mail', 'reenviar', 'google', 'google-usuario'];
 
 // Las que no piden sesión: el que se olvidó la contraseña no puede entrar.
 const SIN_SESION = ['olvide', 'nueva-clave', 'verificar'];
@@ -221,6 +221,58 @@ const ACCIONES = {
     await ref.delete();
     await auth.updateUser(d.uid, { password });
     await auth.revokeRefreshTokens(d.uid);  // cierra las sesiones abiertas
+    return { ok: true, usuario };
+  },
+
+  // Entrar con Google. Por dentro, cada cuenta de Fulbo tiene como mail "usuario@fulbo.app" (así las reglas
+  // saben su nombre y nadie lo repite); el mail de Google queda como mail de recuperación ya confirmado.
+  // - Si ya tiene ficha: se asegura de que la cuenta siga diciendo su usuario.
+  // - Si es la primera vez y su mail de Google es el mail de recuperación confirmado de una cuenta que ya
+  //   existe: se le suma Google a esa cuenta (y se borra la recién creada), y entra a la suya de siempre.
+  // - Si no: es nuevo, tiene que elegir su nombre de usuario (google-usuario).
+  async google(_, quien) {
+    const u = await auth.getUser(quien.uid);
+    const g = u.providerData.find(p => p.providerId === 'google.com');
+    if (!g) throw new ErrorApi(400, 'Esta cuenta no es de Google');
+    const perfil = (await db.doc(`usuarios/${quien.uid}`).get()).data();
+    if (perfil?.usuario) {
+      const email = `${String(perfil.usuario).toLowerCase()}@${DOMINIO}`;
+      if (u.email !== email) await auth.updateUser(quien.uid, { email });
+      return { arreglado: true };
+    }
+    if ((u.email || '').endsWith('@' + DOMINIO)) return { listo: true };
+    const mail = String(g.email || u.email || '').toLowerCase();
+    if (mailValido(mail) && quien.email_verified) {
+      const qs = await db.collection('privado').where('mail', '==', mail).where('verificado', '==', true).limit(3).get();
+      const otros = qs.docs.map(d => d.id).filter(id => id !== quien.uid);
+      if (otros.length === 1) {
+        const viejo = await auth.getUser(otros[0]).catch(() => null);
+        if (viejo && !viejo.providerData.some(p => p.providerId === 'google.com')) {
+          await auth.deleteUser(quien.uid);
+          await auth.updateUser(viejo.uid, { providerToLink: { providerId: 'google.com', uid: g.uid, email: g.email, displayName: g.displayName, photoURL: g.photoURL } });
+          return { token: await auth.createCustomToken(viejo.uid), usuario: usuarioDe(viejo.email) };
+        }
+      }
+    }
+    return { nuevo: true };
+  },
+
+  // Primera vez con Google: elige su nombre de usuario (no se puede repetir).
+  async 'google-usuario'({ usuario }, quien) {
+    usuario = String(usuario || '').trim();
+    if (!/^[A-Za-z0-9_.]{3,20}$/.test(usuario)) throw new ErrorApi(400, 'El usuario puede tener letras, números, punto o guion bajo (3 a 20)');
+    const u = await auth.getUser(quien.uid);
+    const g = u.providerData.find(p => p.providerId === 'google.com');
+    if (!g) throw new ErrorApi(400, 'Esta cuenta no es de Google');
+    if ((u.email || '').endsWith('@' + DOMINIO) || (await db.doc(`usuarios/${quien.uid}`).get()).exists) throw new ErrorApi(400, 'Ya elegiste tu nombre de usuario');
+    try {
+      await auth.updateUser(quien.uid, { email: `${usuario.toLowerCase()}@${DOMINIO}` });
+    } catch (e) {
+      if (e.code === 'auth/email-already-exists') throw new ErrorApi(409, 'Ese nombre de usuario ya existe. Probá con otro.');
+      throw e;
+    }
+    const mail = String(g.email || '').toLowerCase();
+    if (mailValido(mail)) await db.doc(`privado/${quien.uid}`).set({ mail, verificado: true, ts: Date.now() });
     return { ok: true, usuario };
   },
 

@@ -250,6 +250,38 @@ service cloud.firestore {
       }
     }
 
+    // Vista previa del partido, para el link de invitación (#/p/{id largo y al azar}). Es lo único que se
+    // lee sin login: nombre del grupo, fecha, hora, cancha, cupo, cuántos hay anotados y si está suspendido.
+    // Nada de personas. Se lee con el id exacto, no se puede listar.
+    // De qué grupo es lo dice previas/{p}/dueno/grupo, que no se lee desde la página (lo usa api/grupo.js).
+    // La crea un admin y la actualiza cualquier miembro, pero siempre tiene que ser igual a lo que dice
+    // el grupo en ese momento: nadie la puede falsear.
+    function grupoDePrevia(p) { return getAfter(/databases/$(database)/documents/previas/$(p)/dueno/grupo).data.gid; }
+    function previaIgual(d, g) {
+      let gp = g.get('partido', {});
+      return d.keys().hasOnly(['nombre', 'fecha', 'cuando', 'lugar', 'cupo', 'anotados', 'suspendido'])
+        && d.nombre == g.get('nombre', '')
+        && d.fecha == gp.get('fecha', '') && d.cuando == gp.get('cuando', '') && d.lugar == gp.get('lugar', '')
+        && d.cupo == gp.get('cupo', 10)
+        && d.anotados == g.get('anotados', []).size()
+        && d.suspendido == gp.get('suspendido', null);
+    }
+    match /previas/{p} {
+      allow get: if true;
+      allow create, update: if logueado()
+        && esMiembro(grupoDePrevia(p))
+        && getAfter(/databases/$(database)/documents/grupos/$(grupoDePrevia(p))).data.get('previa', '') == p
+        && previaIgual(request.resource.data, getAfter(/databases/$(database)/documents/grupos/$(grupoDePrevia(p))).data);
+      allow delete: if logueado() && esAdmin(get(/databases/$(database)/documents/previas/$(p)/dueno/grupo).data.gid);
+      match /dueno/{d} {
+        allow create: if d == 'grupo' && logueado()
+          && request.resource.data.keys().hasOnly(['gid'])
+          && esAdmin(request.resource.data.gid)
+          && getAfter(/databases/$(database)/documents/grupos/$(request.resource.data.gid)).data.get('previa', '') == p;
+        allow delete: if logueado() && esAdmin(resource.data.gid);
+      }
+    }
+
     // Código de cada grupo para desafiarlo a un amistoso (UADE4821 → el grupo). Se busca por el código exacto:
     // no se pueden listar. Lo crea y lo cambia un admin de ese grupo.
     match /codigos/{c} {
