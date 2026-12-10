@@ -2640,7 +2640,7 @@ function vistaOlvide() {
     ${encabezado(ic('key-round'), '¿Te olvidaste la contraseña?', 'Te mandamos un link a tu mail para elegir una nueva.')}
     ${card(ui.olvideEnviado ? `
       <p class="text-sm">${ic('mail')} Si hay una cuenta con ese usuario o mail (y el mail está confirmado), te llegó un link. <b>Dura 1 hora.</b></p>
-      <p class="text-xs text-slate-500 mt-2">Revisá también la carpeta de spam. Si no tenías mail cargado, pedile al admin de tu grupo que te ponga una contraseña nueva.</p>
+      <p class="text-xs text-slate-500 mt-2">Revisá también la carpeta de spam. Sin mail cargado no se puede recuperar: entrá con Google y avisale al admin de tu grupo para que te acepte.</p>
     ` : `
       <form data-form="olvide" class="space-y-3">
         <input id="o-dato" name="dato" required maxlength="120" autocapitalize="none" spellcheck="false" placeholder="Tu usuario o tu mail" class="${INPUT}">
