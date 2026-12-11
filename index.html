@@ -338,6 +338,12 @@ function noVan(g = D.grupo) {
   return Object.keys(g.estados || {}).filter(id => !anot.has(id) && avisoDe(id, g)?.startsWith('no-'))
     .map(id => ({ id, j: jugador(id) || D.miembros?.[id], t: avisoDe(id, g) })).filter(x => x.j);
 }
+// Los del grupo que todavía no dijeron nada: ni anotados, ni en la tribuna, ni avisaron que no van (lo ven los admins).
+function sinAnotar(g = D.grupo) {
+  const ya = new Set([...g.anotados, ...g.publico, ...noVan(g).map(x => x.id)]);
+  return Object.values(D.miembros || {}).filter(m => m?.id && !ya.has(m.id))
+    .sort((a, b) => a.usuario.localeCompare(b.usuario));
+}
 
 const D = {
   user: undefined,     // undefined: todavía no sabemos; null: sin sesión
@@ -4155,6 +4161,12 @@ function lista(d) {
       <h3 class="text-sm font-bold mt-5 mb-1.5 text-slate-300">🙅 No van (${noVan().length})</h3>
       <div class="flex flex-wrap gap-1.5">
         ${noVan().map(x => `<span class="rounded-lg bg-slate-800/70 px-2.5 py-1 text-xs"><b class="text-slate-200">${esc(x.j.usuario)}</b> <span class="text-slate-400">· ${AVISOS_NO[x.t].split(' ')[0]} ${CORTO_AVISO[x.t]}</span></span>`).join('')}
+      </div>` : ''}
+    ${esAdmin() && !D.grupo.partido.suspendido && sinAnotar().length ? `
+      <h3 class="text-sm font-bold mt-5 mb-1 text-slate-300">🤷 Sin anotarse (${sinAnotar().length})</h3>
+      <p class="text-xs text-slate-500 mb-1.5">Del grupo, no se anotaron ni avisaron. Solo lo ven los admins.</p>
+      <div class="flex flex-wrap gap-1.5">
+        ${sinAnotar().map(p => `<a href="#/jugador/${p.id}" class="inline-flex items-center gap-1.5 rounded-full bg-slate-800/70 hover:bg-slate-700 pl-1 pr-2.5 py-0.5 text-xs text-slate-200">${avatar(p, 20)} ${esc(p.usuario)}${lesionado(p) ? ' 🤕' : ''}${suspension(p.id) ? ' <span title="Suspendido">⛔</span>' : ''}</a>`).join('')}
       </div>` : ''}
     ${esAdmin() ? `
       <div class="grid ${D.grupo.anotados.length && !listaBloqueada() ? 'grid-cols-2' : 'grid-cols-1'} gap-2 mt-4">
