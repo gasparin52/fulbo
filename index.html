@@ -1210,23 +1210,24 @@ function pedirRehacer(quiero, msg = quiero ? '🙋 Pedido enviado' : 'Pedido can
 // Pronóstico de Open-Meteo (gratis, sin clave) para la hora del partido en la ciudad
 // que eligió el admin. Solo hay pronóstico para los próximos 16 días.
 const CLIMA_TTL = 30 * 60e3, CLIMA_REINTENTO = 10 * 60e3, HORA_CLIMA_DEFAULT = '20:00';
-let clima = { clave: null, t: 0, datos: null, cargando: false };
+// Uno por ciudad, fecha y hora: así el Inicio puede mostrar el de cada grupo.
+const climas = {};
 const hoyArg = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
-function estadoClima() {
-  const p = D.grupo?.partido, c = D.grupo?.ciudad;
+function estadoClima(g = D.grupo) {
+  const p = g?.partido, c = g?.ciudad;
   if (!c?.lat || !p?.fecha) return null;
   const dias = Math.round((Date.parse(p.fecha + 'T12:00:00Z') - Date.parse(hoyArg() + 'T12:00:00Z')) / DIA);
   if (dias < 0) return null;
   if (dias > 15) return { lejos: true };
   const hora = horaValida(p.cuando) ? p.cuando : HORA_CLIMA_DEFAULT;
   const clave = `${c.lat},${c.lon},${p.fecha},${hora}`;
+  const clima = climas[clave] ||= { t: 0, datos: null, cargando: false };
   const vence = clima.datos ? CLIMA_TTL : CLIMA_REINTENTO;
-  if (!clima.cargando && (clima.clave !== clave || Date.now() - clima.t > vence)) cargarClima(clave, c, p.fecha, hora);
-  return clima.clave === clave && clima.datos ? { ...clima.datos, hora } : null;
+  if (!clima.cargando && Date.now() - clima.t > vence) cargarClima(clima, c, p.fecha, hora);
+  return clima.datos ? { ...clima.datos, hora } : null;
 }
-async function cargarClima(clave, c, fecha, hora) {
-  if (clima.clave !== clave) clima.datos = null;
-  Object.assign(clima, { clave, t: Date.now(), cargando: true });
+async function cargarClima(clima, c, fecha, hora) {
+  Object.assign(clima, { t: Date.now(), cargando: true });
   try {
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${c.lat}&longitude=${c.lon}`
       + '&hourly=temperature_2m,precipitation_probability,weather_code,wind_speed_10m,is_day'
@@ -1236,7 +1237,7 @@ async function cargarClima(clave, c, fecha, hora) {
     const h = (await r.json()).hourly;
     const i = h.time.indexOf(`${fecha}T${hora.slice(0, 2)}:00`);
     if (i < 0) throw new Error('clima sin hora');
-    if (clima.clave === clave) clima.datos = {
+    clima.datos = {
       temp: h.temperature_2m[i], lluvia: h.precipitation_probability[i], viento: h.wind_speed_10m[i],
       codigo: h.weather_code[i], dia: h.is_day[i] === 1,
     };
@@ -3213,6 +3214,7 @@ function tarjetaHoy() {
             ${x.p.lugar ? `<p class="text-sm opacity-80 truncate">${ic('map-pin')} ${esc(x.p.lugar)}</p>` : ''}
           </div>
         </div>
+        ${x.p.suspendido ? '' : chipClima(x.g)}
         <div class="mt-3 flex items-center justify-between gap-2">
           ${puedeCompartir(x.g, x.fase) ? botonCompartir(x.id, false) : '<span></span>'}
           <p class="text-xs font-bold opacity-80">${juego ? 'Ver en vivo' : 'Ver partido'} ${ic('chevron-right')}</p>
@@ -3330,6 +3332,7 @@ function tarjetaProximo() {
       </div>
       <p class="text-4xl font-black leading-none tracking-tight mt-2 ${a.faltan ? 'text-amber-300' : 'text-emerald-300'}">${a.faltan === 1 ? 'Falta 1' : a.faltan ? `Faltan ${a.faltan}` : '¡Completo!'}</p>
       <p class="text-lg font-bold leading-snug mt-1.5">${esc(cuando[0].toUpperCase() + cuando.slice(1))}${x.p.lugar ? ` · ${esc(x.p.lugar)}` : ''}</p>
+      ${chipClima(x.g)}
       <div class="flex items-center gap-2 mt-3">
         ${fotoGrupo(x.g, 28)}
         <span class="flex-1 min-w-0 truncate text-sm text-slate-300">${esc(x.nombre)}</span>
@@ -3979,6 +3982,15 @@ function vistaReglas() {
       'En <b>Inicio</b> ves el partido de hoy (o el próximo) y tus grupos; tocá uno para entrar y volvé con la flecha de arriba. En <b>Calendario</b> ves las fechas de todos tus grupos por mes o semana, si se te pisan dos horarios, y las podés <b>agendar</b> en el calendario del celu.',
     ])}
     ${pie()}`;
+}
+
+// Inicio: el clima del partido en una línea (sin desplegar).
+function chipClima(g) {
+  const c = estadoClima(g);
+  if (!c || c.lejos) return '';
+  const [icono, cielo] = cieloDe(c.codigo, c.dia);
+  const aviso = c.lluvia >= 70 ? ' · ☔ Muy probable que llueva' : c.lluvia >= 40 ? ' · 🌂 Puede llover' : '';
+  return `<p class="mt-2 inline-flex flex-wrap items-center gap-x-2 rounded-lg bg-slate-950/40 px-2.5 py-1 text-sm"><span>${icono} <b>${Math.round(c.temp)}°</b> ${esc(cielo)}</span><span class="${c.lluvia >= 50 ? 'font-bold' : 'opacity-80'}">💧 ${c.lluvia}%${aviso}</span></p>`;
 }
 
 function indicadorClima() {
