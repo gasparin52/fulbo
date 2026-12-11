@@ -500,34 +500,42 @@ function irAlArco() {
   }, '🧤 Listo: vas al arco');
 }
 
-// Admin o armador: pone al arco al que pidió atajar. Si el arco de su equipo ya lo tiene otro,
-// lo pasa al otro equipo (al arco) y trae de vuelta al que estaba ahí, o al de puntaje más parecido.
+// Pone al arco al que pidió atajar (lo hace solo la app de un admin o armador, o el botón).
+// - Si el arco de su equipo está libre, se lo queda.
+// - Si su equipo ya tiene arquero y el otro no: pasa al otro equipo, al arco, y vuelve el
+//   jugador del otro equipo que deja los promedios más parejos.
+// - Si los dos tienen arquero pero el de su arco no ataja (eligió ese lugar): se intercambian.
 function ponerAlArco(s, id) {
   const eq = s.equipos, e = eq?.A.includes(id) ? 'A' : eq?.B.includes(id) ? 'B' : null;
   if (!e) return;
   const o = otroEquipo(e), M = lugaresDe(eq, s.anotados);
-  const mio = M[e].ocupa.indexOf(id), arqE = M[e].ocupa[0], arqO = M[o].ocupa[0];
-  const atajaId = x => !!x && (quiereAtajar(x, s) || jugador(x)?.posicion === 'arquero');
+  const mio = M[e].ocupa.indexOf(id), arqE = M[e].ocupa[0];
   if (arqE === id) return;
+  const atajaId = x => !!x && (quiereAtajar(x, s) || jugador(x)?.posicion === 'arquero');
+  const conArquero = k => !!M[k].ocupa[0] || eq[k].some(x => x !== id && atajaId(x));
+  if (arqE && conArquero(o) && atajaId(arqE)) throw Object.assign(new Error('arcos'), { mensaje: 'Los dos equipos ya tienen arquero' });
   eq.pos = posDeLugares(M);
-  // El arco de su equipo está libre o lo tiene uno que no ataja: se intercambian los lugares.
-  if (!arqE || !atajaId(arqE)) {
-    if (arqE) { if (mio >= 0) eq.pos[arqE] = e + mio; else delete eq.pos[arqE]; }
-    eq.pos[id] = e + '0';
-    return;
+  if (!arqE) { eq.pos[id] = e + '0'; return; }
+  if (!conArquero(o)) {
+    const suma = k => eq[k].reduce((t, x) => t + puntaje(x), 0);
+    const sE = suma(e), sO = suma(o), pX = puntaje(id);
+    const dif = w => Math.abs((sE - pX + puntaje(w)) / eq[e].length - (sO - puntaje(w) + pX) / eq[o].length);
+    const vuelve = eq[o].filter(x => !atajaId(x)).sort((a, b) => dif(a) - dif(b))[0];
+    if (!vuelve) throw Object.assign(new Error('arcos'), { mensaje: 'No hay a quién pasar al otro equipo' });
+    eq[e] = eq[e].map(x => (x === id ? vuelve : x));
+    eq[o] = eq[o].map(x => (x === vuelve ? id : x));
+    eq.editado = true;
+    delete eq.pos[id]; delete eq.pos[vuelve];
+    if (mio > 0) eq.pos[vuelve] = e + mio;
+    eq.pos[id] = o + '0';
+    delete s.solicitudes[id]; delete s.solicitudes[vuelve];
+    return vuelve;
   }
-  if (atajaId(arqO)) throw Object.assign(new Error('arcos'), { mensaje: 'Los dos arcos ya tienen a alguien que ataja' });
-  // Pasa al otro equipo y vuelve uno: el que estaba en ese arco o el de puntaje más parecido.
-  const vuelve = arqO || eq[o].filter(x => !atajaId(x)).sort((a, b) => Math.abs(puntaje(a) - puntaje(id)) - Math.abs(puntaje(b) - puntaje(id)))[0];
-  if (!vuelve) throw Object.assign(new Error('arcos'), { mensaje: 'No hay a quién pasar al otro equipo' });
-  eq[e] = eq[e].map(x => (x === id ? vuelve : x));
-  eq[o] = eq[o].map(x => (x === vuelve ? id : x));
-  eq.editado = true;
-  delete eq.pos[id]; delete eq.pos[vuelve];
-  if (mio >= 0) eq.pos[vuelve] = e + mio;
-  eq.pos[id] = o + '0';
-  delete s.solicitudes[id]; delete s.solicitudes[vuelve];
-  return vuelve;
+  // Los dos tienen arquero, pero el de su arco no ataja (eligió ese lugar): se intercambian.
+  if (arqE) {
+    if (mio >= 0) eq.pos[arqE] = e + mio; else delete eq.pos[arqE];
+  }
+  eq.pos[id] = e + '0';
 }
 
 function moverDeEquipo(s, id, a) {
@@ -607,6 +615,13 @@ function lugaresDe(eq, anotados, completar = false, cupo = D.grupo?.partido?.cup
     for (const id of orden) {
       const m = String(eq.pos?.[id] || '').match(/^([AB])(\d+)$/);
       if (m && m[1] === e && +m[2] < forma.length && !ocupa[+m[2]]) ocupa[+m[2]] = id;
+    }
+    // Arco por defecto: si nadie lo eligió, va el arquero de perfil que no eligió otro lugar (si son
+    // dos, el que se anotó primero) y, si no hay, el que pidió atajar. Si no quiere atajar, elige otro
+    // lugar y listo. El que pidió atajar con un arquero en su equipo pasa al otro (ver ponerAlArco).
+    if (!ocupa[0]) {
+      const libres = orden.filter(id => !ocupa.includes(id));
+      ocupa[0] = libres.find(id => jugador(id)?.posicion === 'arquero') || libres.find(id => quiereAtajar(id)) || null;
     }
     if (completar) acomodar(forma, ocupa, orden.filter(id => !ocupa.includes(id)));
     out[e] = { forma, ocupa };
@@ -1858,7 +1873,7 @@ const equiposDesactualizados = d => D.grupo.equipos && D.grupo.equipos.base !== 
 // Una sola vez por lista: si después los borran o los tocan a mano, no insiste hasta que cambie la lista.
 const armadoAuto = () => D.grupo?.armado?.auto !== false;
 const modoArmado = () => D.grupo?.armado?.modo === 'aleatorio' ? 'aleatorio' : 'equilibrado';
-let autoArmado = null, supsRepartidos = null, rondaIniciada = null, rehechos = null, cambioHecho = null, completadas = null;
+let autoArmado = null, supsRepartidos = null, rondaIniciada = null, rehechos = null, cambioHecho = null, completadas = null, arcoHecho = null;
 // O se pide pasar al otro equipo o se pide rehacerlos, no las dos cosas. Si me pasaron de
 // equipo por mi pedido (equipos.pasados) o tengo un pedido de cambio pendiente, mi pedido de
 // rehacer se cancela solo. Lo hace mi app porque ese pedido solo lo puedo borrar yo.
@@ -1912,6 +1927,20 @@ function asegurarEquipos() {
         s.equipos.base = baseKey(titulares);
         repartirSuplentes(s);
       }, `⇄ ${jugador(entra[0])?.usuario || 'El suplente'} entra por el que se bajó`);
+    }
+  }
+  // Alguien pidió atajar y no está en el arco: se lo pone (y si hace falta, cambia de equipo).
+  if (eq && !equiposDesactualizados(d) && !equiposCerrados()) {
+    const L = lugaresDe(eq, D.grupo.anotados);
+    const x = ['A', 'B'].flatMap(e => eq[e].filter(id => quiereAtajar(id) && L[e].ocupa[0] !== id))[0];
+    const clave = `${D.gid}/${x}/${eq.base}/${JSON.stringify(eq.pos || {})}/${eq.A}`;
+    if (x && arcoHecho !== clave) {
+      arcoHecho = clave;
+      let vuelve = null, hecho = false;
+      return actualizarGrupo(s => {
+        if (!s.equipos) return;
+        try { vuelve = ponerAlArco(s, x) || null; hecho = true; } catch { /* los dos equipos ya tienen arquero: queda el botón */ }
+      }).then(ok => ok && hecho && toast(vuelve ? `🧤 ${jugador(x)?.usuario} pasó al arco del otro equipo y ${jugador(vuelve)?.usuario} a su lugar` : `🧤 ${jugador(x)?.usuario} va al arco`));
     }
   }
   // Cerradas las posiciones: los que no eligieron quedan acomodados.
@@ -4408,7 +4437,7 @@ function equipos(d) {
             <button data-action="poner-al-arco" data-id="${id}" class="rounded-lg px-2.5 py-1.5 text-xs font-semibold bg-emerald-500 text-slate-950 shrink-0">Ponerlo al arco</button>
           </li>`).join('')}
       </ul>
-      <p class="text-[11px] text-slate-500 mt-2">Si el arco de su equipo ya lo tiene un arquero, pasa al otro equipo y vuelve el de puntaje más parecido.</p>
+      <p class="text-[11px] text-slate-500 mt-2">Se pasan solos cuando se puede. Si quedan acá es porque los dos equipos ya tienen arquero: el botón lo pone igual en el arco de su equipo si el que está no es arquero.</p>
     </div>` : '';
 
   const modo = eq.editado ? ic('pencil') + ' editado a mano' : eq.modo === 'aleatorio' ? '🎲 aleatorio' : eq.modo === 'grupos' ? ic('swords') + ' por grupo' : ic('scale') + ' equilibrado';
