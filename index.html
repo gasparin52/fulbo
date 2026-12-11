@@ -1873,7 +1873,7 @@ const equiposDesactualizados = d => D.grupo.equipos && D.grupo.equipos.base !== 
 // Una sola vez por lista: si después los borran o los tocan a mano, no insiste hasta que cambie la lista.
 const armadoAuto = () => D.grupo?.armado?.auto !== false;
 const modoArmado = () => D.grupo?.armado?.modo === 'aleatorio' ? 'aleatorio' : 'equilibrado';
-let autoArmado = null, supsRepartidos = null, rondaIniciada = null, rehechos = null, cambioHecho = null, completadas = null, arcoHecho = null;
+let autoArmado = null, supsRepartidos = null, rondaIniciada = null, rehechos = null, cambioHecho = null, completadas = null, arcoHecho = new Set();
 // O se pide pasar al otro equipo o se pide rehacerlos, no las dos cosas. Si me pasaron de
 // equipo por mi pedido (equipos.pasados) o tengo un pedido de cambio pendiente, mi pedido de
 // rehacer se cancela solo. Lo hace mi app porque ese pedido solo lo puedo borrar yo.
@@ -1930,12 +1930,12 @@ function asegurarEquipos() {
     }
   }
   // Alguien pidió atajar y no está en el arco: se lo pone (y si hace falta, cambia de equipo).
+  // Una sola vez por jugador y fecha: si después un admin lo mueve a mano, queda como lo dejó.
   if (eq && !equiposDesactualizados(d) && !equiposCerrados()) {
-    const L = lugaresDe(eq, D.grupo.anotados);
-    const x = ['A', 'B'].flatMap(e => eq[e].filter(id => quiereAtajar(id) && L[e].ocupa[0] !== id))[0];
-    const clave = `${D.gid}/${x}/${eq.base}/${JSON.stringify(eq.pos || {})}/${eq.A}`;
-    if (x && arcoHecho !== clave) {
-      arcoHecho = clave;
+    const L = lugaresDe(eq, D.grupo.anotados), fecha = D.grupo.partido?.fecha || '-';
+    const x = ['A', 'B'].flatMap(e => eq[e].filter(id => quiereAtajar(id) && L[e].ocupa[0] !== id && !arcoHecho.has(`${D.gid}/${fecha}/${id}`)))[0];
+    if (x) {
+      arcoHecho.add(`${D.gid}/${fecha}/${x}`);
       let vuelve = null, hecho = false;
       return actualizarGrupo(s => {
         if (!s.equipos) return;
@@ -4560,7 +4560,7 @@ function modalCancha() {
   const banco = [...suplentesDe('A', d), ...suplentesDe('B', d)];
   const miLugar = mio && L[mio].ocupa.indexOf(yo);
   const estado = editor
-    ? (elegido ? `Moviendo a <b>${esc(jugador(elegido)?.usuario || '')}</b>: tocá otro lugar de su equipo (si está ocupado, se intercambian).` : 'Arrastrá a un jugador a otro lugar (o tocalo y tocá el lugar). Soltalo afuera de la cancha para sacarlo. Podés cambiar todo, aunque estén cerradas.')
+    ? (elegido ? `Moviendo a <b>${esc(jugador(elegido)?.usuario || '')}</b>: tocá otro lugar (si está ocupado, se intercambian; si es del otro equipo, cambia de equipo).` : 'Arrastrá a un jugador a otro lugar (o tocalo y tocá el lugar); si lo soltás en el otro equipo, se cambia de equipo. Soltalo afuera de la cancha para sacarlo. Podés cambiar todo, aunque estén cerradas.')
     : !mio ? 'Mirá dónde juega cada uno.'
     : miLugar >= 0 ? `Jugás de <b>${ROLES[L[mio].forma[miLugar].rol][1]}</b>.${cerradas ? '' : ' Si querés, arrastrá tu foto a otro lugar libre (o afuera de la cancha para dejarlo).'}`
     : cerradas ? 'No elegiste a tiempo: te acomodó el sistema.' : 'Arrastrá tu foto a un lugar libre de tu equipo (los amarillos) o tocalo. El primero que lo elige se lo queda.';
@@ -8920,8 +8920,29 @@ const acciones = {
       const el = ui.elegidoCancha;
       if (!el) { ui.elegidoCancha = ahi || null; if (!ahi) toast('Tocá primero a un jugador'); return render(); }
       if (el === ahi) { ui.elegidoCancha = null; return render(); }
-      if (equipoDe(el) !== e) return toast('Ese lugar es del otro equipo');
+      const suyo = equipoDe(el);
+      if (!suyo) return toast('Solo se ubican los titulares');
       ui.elegidoCancha = null;
+      // En un lugar del otro equipo: pasa a ese equipo y, si había alguien, ese viene a su lugar.
+      if (suyo !== e) return actualizarGrupo(s => {
+        const q = s.equipos;
+        if (!q?.[suyo]?.includes(el)) return;
+        const M = lugaresDe(q, s.anotados, posicionesCerradas());
+        const otro = M[e].ocupa[n], de = M[suyo].ocupa.indexOf(el);
+        if (otro) {
+          q[suyo] = q[suyo].map(x => (x === el ? otro : x));
+          q[e] = q[e].map(x => (x === otro ? el : x));
+          delete s.solicitudes[otro];
+        } else {
+          q[suyo] = q[suyo].filter(x => x !== el);
+          q[e] = [...q[e], el];
+        }
+        delete s.solicitudes[el];
+        M[e].ocupa[n] = el;
+        if (de >= 0) M[suyo].ocupa[de] = otro || null;
+        q.pos = posDeLugares(M);
+        q.editado = true;
+      }, ahi ? `⇄ ${jugador(el)?.usuario} y ${jugador(ahi)?.usuario} cambiaron de equipo` : `⇄ ${jugador(el)?.usuario} pasó al otro equipo`);
       return actualizarGrupo(s => {
         if (!s.equipos) return;
         const M = lugaresDe(s.equipos, s.anotados, posicionesCerradas());
