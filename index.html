@@ -7882,7 +7882,7 @@ function vistaFicha(id) {
         ${admin || p.invitado ? '' : `<button data-action="hacer-admin" data-id="${id}" class="${BTN_SEC} text-xs py-1.5">Hacer admin</button>`}
         ${p.invitado
           ? `<button data-action="borrar-invitado" data-id="${id}" class="${BTN} text-xs py-1.5 bg-red-950 hover:bg-red-900 text-red-200">Borrar invitado</button>`
-          : `${suspension(id) ? '' : `<button data-action="suspender" data-id="${id}" class="${BTN} text-xs py-1.5 bg-amber-950 hover:bg-amber-900 text-amber-200">⛔ Suspender</button>`}
+          : `${suspension(id) ? '' : `<button data-action="suspender-jugador" data-id="${id}" class="${BTN} text-xs py-1.5 bg-amber-950 hover:bg-amber-900 text-amber-200">⛔ Suspender</button>`}
             <button data-action="expulsar" data-id="${id}" class="${BTN} text-xs py-1.5 bg-red-950 hover:bg-red-900 text-red-200">Expulsar del grupo</button>`}
       </div>
       ${suspension(id) ? `
@@ -7891,7 +7891,7 @@ function vistaFicha(id) {
           <button data-action="levantar-suspension" data-id="${id}" class="${BTN_SEC} text-xs py-1.5">Levantar suspensión</button>
         </div>`
       : ui.suspendiendo === id && !p.invitado ? `
-        <form data-form="suspender" class="mt-3 rounded-xl border border-amber-500/40 bg-amber-950/30 p-3 space-y-2">
+        <form data-form="suspender-jugador" class="mt-3 rounded-xl border border-amber-500/40 bg-amber-950/30 p-3 space-y-2">
           <input type="hidden" name="id" value="${id}">
           <p class="font-bold text-amber-200">¿Por cuántas fechas suspendés a ${esc(p.usuario)}?</p>
           <p class="text-xs text-slate-400">Sigue en el grupo y ve todo, pero no puede anotarse. Si ya estaba anotado, sale de la lista. ${listaBloqueada() ? 'Este partido ya empezó, así que cuenta desde el próximo.' : 'Este partido ya cuenta como una.'}</p>
@@ -7900,7 +7900,7 @@ function vistaFicha(id) {
           </div>
           <textarea name="motivo" maxlength="200" rows="2" placeholder="Motivo (opcional). Lo ve él." class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500"></textarea>
           <div class="flex gap-2">
-            <button type="button" data-action="suspender" data-id="${id}" class="${BTN_SEC} text-sm flex-1">Cancelar</button>
+            <button type="button" data-action="suspender-jugador" data-id="${id}" class="${BTN_SEC} text-sm flex-1">Cancelar</button>
             <button class="${BTN} text-sm flex-1 bg-amber-500 hover:bg-amber-400 text-slate-950">Suspender</button>
           </div>
         </form>` : ''}
@@ -9076,7 +9076,7 @@ const acciones = {
   },
   // Abre (o cierra) la confirmación con el motivo, en la ficha del jugador.
   expulsar: ({ id }) => { ui.expulsando = ui.expulsando === id ? null : id; ui.suspendiendo = null; render(); },
-  suspender: ({ id }) => { ui.suspendiendo = ui.suspendiendo === id ? null : id; ui.expulsando = null; render(); },
+  'suspender-jugador': ({ id }) => { ui.suspendiendo = ui.suspendiendo === id ? null : id; ui.expulsando = null; render(); },
   'levantar-suspension': async ({ id }) => {
     if (!await confirmar(`¿Levantar la suspensión de ${jugador(id)?.usuario || 'este jugador'}? Va a poder anotarse de nuevo.`, { si: 'Levantar' })) return;
     actualizarGrupo(s => { delete s.suspendidos[id]; }, 'Suspensión levantada');
@@ -9190,7 +9190,7 @@ const cambios = {
 };
 
 const formularios = {
-  suspender: f => {
+  'suspender-jugador': f => {
     const id = f.get('id'), n = Math.max(1, Math.min(4, parseInt(f.get('n')) || 1)), p = jugador(id);
     if (!p) return;
     const motivo = String(f.get('motivo') || '').replace(/\s+/g, ' ').trim().slice(0, 200);
