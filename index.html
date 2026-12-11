@@ -1445,14 +1445,14 @@ function tarjetaLimiteCupo() {
       <h3 class="font-semibold text-sm text-slate-300">${ic('timer')} Si no se llena el cupo</h3>
       <p class="text-xs text-slate-500 mt-0.5 mb-2">Qué pasa si a la hora límite todavía faltan jugadores.</p>
       <div class="grid grid-cols-3 gap-2">
-        ${op('', 'Nada', 'como siempre')}${op('avisar', 'Avisarme', 'a los admins')}${op('suspender', 'Suspender solo', 'y avisar a todos')}
+        ${op('', 'Nada', 'como siempre')}${op('avisar', 'Avisarme', 'a los admins')}${op('suspender', 'Suspender solo', 'si faltan 2 o más')}
       </div>
       ${l.accion ? `
         <p class="text-xs text-slate-400 mt-3 mb-1.5">Hora límite</p>
         <div class="flex flex-wrap gap-1.5">
           ${LIMITE_HORAS.map(h => `<button data-action="limite-horas" data-h="${h}" class="rounded-lg px-3 py-1.5 text-sm font-semibold ${l.horas === h ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}">${h} h antes</button>`).join('')}
         </div>
-        <p class="text-xs text-slate-500 mt-2">Pasa cuando alguien del grupo abre la app después de esa hora (casi siempre alguien la mira antes del partido).</p>` : ''}
+        <p class="text-xs text-slate-500 mt-2">Pasa cuando alguien del grupo abre la app después de esa hora (casi siempre alguien la mira antes del partido).${l.accion === 'suspender' ? ' Si falta uno solo no se suspende: les avisa a los admins, que deciden.' : ''}</p>` : ''}
     </div>`;
 }
 
@@ -1470,7 +1470,7 @@ function tarjetaAvisos(d) {
   const faltan = d.cupo - d.titulares.length;
   // Ya es la hora (o la hora límite) y no están todos: que no parezca que se juega como si nada.
   if (!p.suspendido && dias === 0 && faltan > 0 && (equiposCerrados() || pasoLimite(p))) {
-    const solo = limiteCupo()?.accion === 'suspender';
+    const solo = limiteCupo()?.accion === 'suspender' && faltan >= 2;  // por uno no se suspende solo
     partes.push(`
       <div class="rounded-2xl border border-red-500/40 bg-red-500/10 px-4 py-3">
         <p class="font-bold text-red-200">${ic('triangle-alert')} No se llegó al cupo: ${d.titulares.length} de ${d.cupo}</p>

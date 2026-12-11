@@ -214,13 +214,14 @@ async function sinCupo(gid) {
     if (horas > (Number(l.horas) || 2) || -horas * 60 > duracionMin(p)) return null;
     const clave = `sincupo:${p.fecha}:${l.accion}`;
     if ((g.avisos || []).some(x => x.clave === clave)) return null;
-    const faltan = cupo - n, motivo = `No se llegó al cupo (${n}/${cupo})`;
-    const aviso = l.accion === 'suspender'
+    // Si falta uno solo no se suspende (casi siempre viene alguien sin anotarse): se les avisa a los admins.
+    const faltan = cupo - n, motivo = `No se llegó al cupo (${n}/${cupo})`, suspende = l.accion === 'suspender' && faltan >= 2;
+    const aviso = suspende
       ? { clave, titulo: `🚫 Se suspendió el partido de ${cuando(p.fecha)}`, texto: `${motivo}.`, para: null }
-      : { clave, titulo: `⏰ ${faltan === 1 ? 'Falta 1' : `Faltan ${faltan}`} y es la hora límite`, texto: `Son ${n}/${cupo} para ${cuando(p.fecha)}. Si no se completa, suspendelo desde Fulbo.`, para: g.admins || [] };
+      : { clave, titulo: `⏰ ${faltan === 1 ? 'Falta 1' : `Faltan ${faltan}`} y es la hora límite`, texto: `Son ${n}/${cupo} para ${cuando(p.fecha)}. ${faltan === 1 ? 'Por uno no se suspende solo: si hace falta, suspendelo vos desde Fulbo.' : 'Si no se completa, suspendelo desde Fulbo.'}`, para: g.admins || [] };
     const nuevo = { id: Math.random().toString(36).slice(2, 10), clave, titulo: aviso.titulo, texto: aviso.texto, ts: Date.now() };
-    tx.update(ref, { avisos: [...(g.avisos || []), nuevo].slice(-MAX_AVISOS), ...(l.accion === 'suspender' ? { 'partido.suspendido': motivo } : {}) });
-    return { aviso, suspendio: l.accion === 'suspender', fecha: p.fecha };
+    tx.update(ref, { avisos: [...(g.avisos || []), nuevo].slice(-MAX_AVISOS), ...(suspende ? { 'partido.suspendido': motivo } : {}) });
+    return { aviso, suspendio: suspende, fecha: p.fecha };
   });
 }
 
