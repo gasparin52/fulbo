@@ -104,6 +104,19 @@ async function avisarAdmins(gid, g, titulo, texto) {
   await getMessaging().sendEachForMulticast({ tokens, webpush: { data: { titulo, texto, link: 'https://fulbo5.com/', tag: 'solicitud' } } }).catch(e => console.error(e));
 }
 
+// Entró alguien nuevo: a los demás del grupo (menos el admin que lo aceptó) les llega
+// el aviso para que lo califiquen, así los equipos salen parejos.
+async function avisarNuevo(gid, g, nuevo, admin, nombre) {
+  const ids = (await db.collection(`grupos/${gid}/miembros`).listDocuments()).map(d => d.id).filter(u => u !== nuevo && u !== admin);
+  const docs = await Promise.all(ids.map(u => db.doc(`grupos/${gid}/push/${u}`).get()));
+  const tokens = docs.flatMap(d => d.data()?.tokens || []);
+  if (!tokens.length) return;
+  await getMessaging().sendEachForMulticast({
+    tokens,
+    webpush: { data: { titulo: `🆕 ${nombre} entró a ${g.nombre || 'el grupo'}`, texto: 'Calificalo en Jugadores así los equipos salen parejos.', link: 'https://fulbo5.com/', tag: 'nuevo' } },
+  }).catch(e => console.error(e));
+}
+
 // Link del partido (#/p/{previa}): de qué grupo es lo dice previas/{previa}/dueno/grupo, que no lee nadie desde la página.
 async function grupoDePrevia(previa) {
   if (typeof previa !== 'string' || !/^[a-z0-9]{16,40}$/.test(previa)) return null;
@@ -148,6 +161,7 @@ async function decidir({ gid, id, aceptar }, uid) {
     }
     await db.doc(`grupos/${gid}/miembros/${id}`).set({ ...datosFicha(us.data()), codigo: g.codigo, unido: Date.now() });
     await uref.update({ grupos: FieldValue.arrayUnion({ id: gid, nombre: g.nombre || '' }), ...(pendiente.length ? { pendientes: FieldValue.arrayRemove(...pendiente) } : {}) });
+    if (!vuelve) await avisarNuevo(gid, g, id, uid, us.data().usuario || 'Alguien').catch(e => console.error(e));
   } else if (us.exists && pendiente.length) {
     await uref.update({ pendientes: FieldValue.arrayRemove(...pendiente) });
   }

@@ -27,7 +27,7 @@ service cloud.firestore {
       return nuevos is map && nuevos.diff(resource.data.get('estados', {})).affectedKeys().hasOnly([uid()])
         && (!(uid() in nuevos) || (nuevos[uid()] is map && nuevos[uid()].keys().hasOnly(['f', 't'])
           && nuevos[uid()].f is string && nuevos[uid()].f.size() <= 10
-          && nuevos[uid()].t in ['tarde', 'tocado', 'no-lesion', 'no-laburo', 'no-casa', 'no-otro']));
+          && nuevos[uid()].t in ['tarde', 'tocado', 'arco', 'no-lesion', 'no-laburo', 'no-casa', 'no-otro']));
     }
     // Posición en la cancha: cada uno toca solo su propio lugar (equipos.pos), y tiene que
     // ser un lugar de su equipo ("A3", "B0"…). Que no esté ocupado lo controla la página.

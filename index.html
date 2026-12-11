@@ -325,13 +325,17 @@ const normGrupo = d => {
 };
 
 // Avisos de cada uno para esta fecha: una nota al anotarse ("llego tarde") o por qué no va.
-const AVISOS_VOY = { tarde: '⏰ Llego tarde', tocado: '🤕 Juego tocado' };
+const AVISOS_VOY = { tarde: '⏰ Llego tarde', tocado: '🤕 Juego tocado', arco: '🧤 Quiero atajar' };
 const AVISOS_NO = { 'no-lesion': '🤕 Lesionado', 'no-laburo': '💼 Laburo', 'no-casa': '🏠 No me dejan', 'no-otro': '🤷 Otro' };
-const CORTO_AVISO = { tarde: 'llega tarde', tocado: 'juega tocado', 'no-lesion': 'lesionado', 'no-laburo': 'laburo', 'no-casa': 'no lo dejan', 'no-otro': 'otro motivo' };
+const CORTO_AVISO = { tarde: 'llega tarde', tocado: 'juega tocado', arco: 'quiere atajar', 'no-lesion': 'lesionado', 'no-laburo': 'laburo', 'no-casa': 'no lo dejan', 'no-otro': 'otro motivo' };
 function avisoDe(id, g = D.grupo) {
   const a = g?.estados?.[id];
   return a && a.f === (g.partido.fecha || '') ? a.t : null;
 }
+// "🧤 Quiero atajar" vale solo para esa fecha: para armar equipos cuenta como arquero
+// (uno de cada lado) y, si no eligió lugar, va al arco.
+const quiereAtajar = (id, g = D.grupo) => avisoDe(id, g) === 'arco';
+const ataja = p => quiereAtajar(p.id) || p.posicion === 'arquero';
 // Los que avisaron que no van (y no están anotados), con su motivo.
 function noVan(g = D.grupo) {
   const anot = new Set([...g.anotados, ...g.publico]);
@@ -482,6 +486,50 @@ const nombreEquipo = e => `${e === 'A' ? '🔴' : '🔵'} ${nombreCorto(e)}`;
 
 // Pasa a alguien al equipo "a" dentro de un estado de grupo (para usar en actualizarGrupo).
 // Sirve para titulares (A / B) y para suplentes (SA / SB).
+// Pidió atajar: si el arco de su equipo está libre, se lo queda. Si no, le queda avisado al
+// admin, que lo puede pasar al arco desde Equipos (o se respeta al rearmar).
+function irAlArco() {
+  const yo = miUid(), eq = D.grupo.equipos, e = equipoDe(yo);
+  if (!eq || !e || equiposDesactualizados(derivar()) || posicionesCerradas()) return toast('🧤 Listo: cuando se armen los equipos, vas al arco');
+  const L = lugaresDe(eq, D.grupo.anotados), quien = L[e].ocupa[0];
+  if (quien === yo) return toast('🧤 Ya estás en el arco');
+  if (quien) return toast(`🧤 Listo. El arco de tu equipo lo tiene ${jugador(quien)?.usuario || 'otro'}: el admin te puede pasar al otro arco`);
+  return actualizarGrupo(s => {
+    if (!s.equipos?.[e]?.includes(yo) || lugaresDe(s.equipos, s.anotados)[e].ocupa[0]) return;
+    s.equipos.pos = { ...(s.equipos.pos || {}), [yo]: e + '0' };
+  }, '🧤 Listo: vas al arco');
+}
+
+// Admin o armador: pone al arco al que pidió atajar. Si el arco de su equipo ya lo tiene otro,
+// lo pasa al otro equipo (al arco) y trae de vuelta al que estaba ahí, o al de puntaje más parecido.
+function ponerAlArco(s, id) {
+  const eq = s.equipos, e = eq?.A.includes(id) ? 'A' : eq?.B.includes(id) ? 'B' : null;
+  if (!e) return;
+  const o = otroEquipo(e), M = lugaresDe(eq, s.anotados);
+  const mio = M[e].ocupa.indexOf(id), arqE = M[e].ocupa[0], arqO = M[o].ocupa[0];
+  const atajaId = x => !!x && (quiereAtajar(x, s) || jugador(x)?.posicion === 'arquero');
+  if (arqE === id) return;
+  eq.pos = posDeLugares(M);
+  // El arco de su equipo está libre o lo tiene uno que no ataja: se intercambian los lugares.
+  if (!arqE || !atajaId(arqE)) {
+    if (arqE) { if (mio >= 0) eq.pos[arqE] = e + mio; else delete eq.pos[arqE]; }
+    eq.pos[id] = e + '0';
+    return;
+  }
+  if (atajaId(arqO)) throw Object.assign(new Error('arcos'), { mensaje: 'Los dos arcos ya tienen a alguien que ataja' });
+  // Pasa al otro equipo y vuelve uno: el que estaba en ese arco o el de puntaje más parecido.
+  const vuelve = arqO || eq[o].filter(x => !atajaId(x)).sort((a, b) => Math.abs(puntaje(a) - puntaje(id)) - Math.abs(puntaje(b) - puntaje(id)))[0];
+  if (!vuelve) throw Object.assign(new Error('arcos'), { mensaje: 'No hay a quién pasar al otro equipo' });
+  eq[e] = eq[e].map(x => (x === id ? vuelve : x));
+  eq[o] = eq[o].map(x => (x === vuelve ? id : x));
+  eq.editado = true;
+  delete eq.pos[id]; delete eq.pos[vuelve];
+  if (mio >= 0) eq.pos[vuelve] = e + mio;
+  eq.pos[id] = o + '0';
+  delete s.solicitudes[id]; delete s.solicitudes[vuelve];
+  return vuelve;
+}
+
 function moverDeEquipo(s, id, a) {
   if (!s.equipos) return;
   const de = otroEquipo(a);
@@ -570,8 +618,10 @@ function lugaresDe(eq, anotados, completar = false, cupo = D.grupo?.partido?.cup
 function acomodar(forma, ocupa, ids) {
   const libres = rol => forma.map((_, i) => i).filter(i => !ocupa[i] && (!rol || forma[i].rol === rol)).sort((a, b) => forma[a].y - forma[b].y);
   const quedan = [];
+  // Los que pidieron atajar esta fecha van primero, así el arco es para ellos.
+  ids = [...ids].sort((a, b) => quiereAtajar(b) - quiereAtajar(a));
   for (const id of ids) {
-    const rol = ROL_DE_POS[jugador(id)?.posicion];
+    const rol = quiereAtajar(id) ? 'arq' : ROL_DE_POS[jugador(id)?.posicion];
     const [i] = rol ? libres(rol) : [];
     if (i != null) ocupa[i] = id; else quedan.push(id);
   }
@@ -1945,7 +1995,7 @@ function armarEquipos(jugadores, modo, elegidos = {}) {
   const n = mezclados.length;
   const pts = mezclados.map(p => puntaje(p.id));
   const total = pts.reduce((a, b) => a + b, 0);
-  const arq = mezclados.map(p => lugar(p) != null ? lugar(p) === 0 : p.posicion === 'arquero');
+  const arq = mezclados.map(p => quiereAtajar(p.id) || (lugar(p) != null ? lugar(p) === 0 : p.posicion === 'arquero'));
   const nArq = arq.filter(Boolean).length;
   const grupos = Object.values(mezclados.reduce((g, p, i) => { if (repetido(p) && lugar(p) !== 0) (g[lugar(p)] ||= []).push(i); return g; }, {}));
   const tam = Math.floor(n / 2);
@@ -1976,7 +2026,7 @@ function serpentina(jugadores) {
   const A = [], B = [];
   const orden = jugadores.sort((a, b) => puntaje(b.id) - puntaje(a.id));
   let resto = orden, offset = 0;
-  const arqueros = orden.filter(p => p.posicion === 'arquero');
+  const arqueros = orden.filter(ataja);
   if (arqueros.length >= 2) {
     A.push(arqueros[0].id);
     B.push(arqueros[1].id);
@@ -3445,7 +3495,7 @@ function vistaPrincipal() {
     : t === 'jugadores' ? [jugadoresGrid()]
     : t === 'torneo' ? [cartelera(), vistaTorneo()]
     : t === 'amistoso' ? [cartelera(), vistaAmistoso()]
-    : [cartelera(), tarjetaDesafios(), tarjetasInvTG(), header(d), avisoPendientes(), avisoTorneo(), tarjetaArbitro(), tarjetaAvisos(d), tarjetaPartido(), tarjetaResultadoPendiente(), tarjetaResultado(), tarjetaMvp(), tarjetaFaltas(), miEstado(d), lista(d), tarjetaModos(), tarjetaPublico(), tarjetaUltimo(), tarjetaHistorialGrupo()];
+    : [cartelera(), tarjetaDesafios(), tarjetasInvTG(), header(d), avisoPendientes(), avisoTorneo(), tarjetaArbitro(), tarjetaAvisos(d), tarjetaPartido(), tarjetaResultadoPendiente(), tarjetaResultado(), tarjetaMvp(), tarjetaFaltas(), miEstado(d), lista(d), tarjetaSinCalificar(), tarjetaModos(), tarjetaPublico(), tarjetaUltimo(), tarjetaHistorialGrupo()];
   return [topBar(), tabsGrupo(), tarjetaMail(), ...contenido, pie()].join('');
 }
 
@@ -3866,7 +3916,7 @@ function vistaReglas() {
       'Al que califica a todos muy bajo le aparece la etiqueta <b>😈 hater</b>: si con 3 o más compañeros calificados pone en promedio 3 o menos, o pone 2,5 puntos o más por debajo de lo que les ponen los demás. Se va sola si ajusta sus votos.',
       'Con <b>' + ic('zap') + ' Calificar rápido</b> (en Jugadores) pasás por todos los que te faltan, de a uno. Después del partido también aparece para calificar a los que jugaron.',
       'Una vez que calificaste a alguien, tu calificación queda <b>oculta</b> en su ficha hasta que tocás <b>Actualizar voto</b>, así nadie la ve si le mostrás el celu.',
-      'El que calificó a casi todo el grupo (80% o más) lleva un <b>🧐 Scout</b> al lado del nombre.',
+      'El que calificó a <b>todos</b> sus compañeros tiene <b>🧐 Scout</b> en su ficha. Si entra alguien nuevo, la pierde hasta que lo califique.',
       '<b>Las calificaciones sirven solo para armar equipos equilibrados.</b> No son un ranking ni se usan para nada más. Calificá con honestidad y respeto.',
     ])}
     ${seccion('🏆 Jugador del partido', [
@@ -4124,7 +4174,7 @@ function miEstado(d) {
 function filaJugador(p, etiqueta, clase) {
   // Cada uno se baja con "Me bajo"; sacar a otros de la lista es cosa del admin.
   const puedeBorrar = esAdmin();
-  const nombre = `<span class="block font-medium truncate">${esc(p.usuario)}${estrellasDe(p.id) ? ` <span class="text-xs text-amber-300" title="Jugador del partido ${estrellasDe(p.id)} ${estrellasDe(p.id) === 1 ? 'vez' : 'veces'}">⭐${estrellasDe(p.id) > 1 ? estrellasDe(p.id) : ''}</span>` : ''}${marcaRoja(p.id)}${marcaAsistencia(p.id)}${marcaHater(p.id)}${marcaScout(p.id)}${p.id === miUid() ? ' <span class="text-xs text-emerald-400">(vos)</span>' : ''}${p.invitado ? ' <span class="text-xs text-slate-500">(invitado)</span>' : ''}</span>`;
+  const nombre = `<span class="block font-medium truncate">${esc(p.usuario)}${estrellasDe(p.id) ? ` <span class="text-xs text-amber-300" title="Jugador del partido ${estrellasDe(p.id)} ${estrellasDe(p.id) === 1 ? 'vez' : 'veces'}">⭐${estrellasDe(p.id) > 1 ? estrellasDe(p.id) : ''}</span>` : ''}${marcaRoja(p.id)}${marcaAsistencia(p.id)}${marcaHater(p.id)}${p.id === miUid() ? ' <span class="text-xs text-emerald-400">(vos)</span>' : ''}${p.invitado ? ' <span class="text-xs text-slate-500">(invitado)</span>' : ''}</span>`;
   return `
     <li class="flex items-center gap-3 py-2">
       <span class="w-9 shrink-0 text-center text-xs font-bold rounded-lg py-1 ${clase}">${etiqueta}</span>
@@ -4345,6 +4395,22 @@ function equipos(d) {
     ? `<button data-action="rehacer-cancelar" class="${BTN} w-full text-xs py-2 bg-violet-500/15 text-violet-200 border border-violet-500/30" title="Nadie ve quién lo pidió">🙋 Pediste rehacerlos · Cancelar</button>`
     : `<button data-action="rehacer-pedir" class="${BTN_SEC} w-full text-xs py-2">🙋 Pedir rehacerlos</button>`) : '';
 
+  // Los que avisaron "Quiero atajar" y no están en el arco: el admin o armador los pasa con un toque.
+  const quierenArco = editor && vigentes ? ['A', 'B'].flatMap(e => eq[e].filter(id => quiereAtajar(id) && enCancha[e].ocupa[0] !== id && jugador(id))) : [];
+  const avisoArco = quierenArco.length ? `
+    <div class="mt-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3">
+      <h3 class="text-sm font-bold mb-2">🧤 Quieren atajar (${quierenArco.length})</h3>
+      <ul class="space-y-2">
+        ${quierenArco.map(id => `
+          <li class="flex items-center gap-2 text-sm">
+            ${avatar(jugador(id), 24)}
+            <span class="flex-1 min-w-0 truncate"><b>${esc(jugador(id).usuario)}</b> <span class="text-slate-400">· ${esc(nombreCorto(equipoDe(id)))}</span></span>
+            <button data-action="poner-al-arco" data-id="${id}" class="rounded-lg px-2.5 py-1.5 text-xs font-semibold bg-emerald-500 text-slate-950 shrink-0">Ponerlo al arco</button>
+          </li>`).join('')}
+      </ul>
+      <p class="text-[11px] text-slate-500 mt-2">Si el arco de su equipo ya lo tiene un arquero, pasa al otro equipo y vuelve el de puntaje más parecido.</p>
+    </div>` : '';
+
   const modo = eq.editado ? ic('pencil') + ' editado a mano' : eq.modo === 'aleatorio' ? '🎲 aleatorio' : eq.modo === 'grupos' ? ic('swords') + ' por grupo' : ic('scale') + ' equilibrado';
   const dif = Math.abs(prom('A') - prom('B'));
   return card(`
@@ -4357,6 +4423,7 @@ function equipos(d) {
     </div>
     ${vigentes ? '' : `<p class="mt-2 text-xs text-amber-300 bg-amber-500/10 rounded-lg px-3 py-2">${ic('triangle-alert')} La lista de titulares cambió desde que se armaron. ${editor ? 'Volvé a armarlos.' : 'Los van a rearmar.'}</p>`}
     ${pendientes}
+    ${avisoArco}
     <div class="mt-4 grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-center">
       <div>
         <p class="text-lg sm:text-xl font-black text-red-300 tracking-wide break-words">🔴 ${esc(nombreCorto('A')).toUpperCase()}</p>
@@ -4423,6 +4490,21 @@ function canchaChica(eq) {
     </div>`;
 }
 
+// Al que se acaba de anotar le abre la cancha una vez, cuando ya está en un equipo y no eligió
+// lugar, para que elija su posición. Es opcional: si la cierra, no se le vuelve a abrir.
+function ofrecerCancha() {
+  if (ui.modal !== 'cancha') ui.canchaInvitacion = false;
+  const k = LS + 'cancha:' + D.gid, f = guardado.get(k);
+  if (!f || ui.modal) return;
+  const yo = miUid(), eq = D.grupo.equipos, e = equipoDe(yo);
+  if (f !== (D.grupo.partido.fecha || '-') || !D.grupo.anotados.includes(yo) || posicionesCerradas()) return guardado.set(k, null);
+  if (!eq || !e || equiposDesactualizados(derivar())) return;  // todavía no está en un equipo: espera
+  guardado.set(k, null);
+  if (lugaresDe(eq, D.grupo.anotados)[e].ocupa.includes(yo)) return;
+  ui.modal = 'cancha'; ui.elegidoCancha = null; ui.canchaInvitacion = true;
+  queueMicrotask(render);
+}
+
 function modalCancha() {
   const eq = D.grupo.equipos;
   if (!eq) return '';
@@ -4461,7 +4543,15 @@ function modalCancha() {
           <h2 class="text-lg font-black">🏟️ Posiciones</h2>
           <button data-action="cerrar-modal" aria-label="Cerrar" class="${BTN_ICONO} !w-9 !h-9">${ic('x')}</button>
         </div>
+        ${ui.canchaInvitacion && mio && miLugar < 0 ? `
+          <div class="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5">
+            <p class="text-sm font-bold text-emerald-200">⚽ ¡Ya estás anotado! ¿Elegís dónde jugás?</p>
+            <p class="text-xs text-slate-300 mt-0.5">Es opcional. Si no elegís, antes del partido te acomodamos según tu perfil.</p>
+            <button data-action="cerrar-modal" class="${BTN_SEC} text-xs py-1.5 mt-2">Ahora no</button>
+          </div>` : ''}
         <p class="text-sm text-slate-300">${estado}</p>
+        ${mio && !editor && !cerradas && miLugar !== 0 && !quiereAtajar(yo) ? `<button data-action="aviso" data-t="arco" class="${BTN_CHIP}">🧤 Quiero atajar</button>`
+          : mio && !editor && quiereAtajar(yo) && miLugar !== 0 ? '<p class="text-xs text-emerald-300">🧤 Pediste atajar: el admin te puede pasar al arco.</p>' : ''}
         <p class="text-xs ${cerradas ? 'text-amber-300' : 'text-slate-500'}">${cerradas ? '🔒 Las posiciones ya se cerraron.' : cierre ? `Se cierran el ${esc(momentoLindo(cierre))} (una hora antes). Los que no elijan se acomodan solos.` : 'Se cierran una hora antes del partido.'}</p>
         <div data-cancha class="relative w-full aspect-[2/3] rounded-2xl overflow-hidden border border-emerald-500/30 shadow-lg shadow-emerald-950/50" style="background:radial-gradient(ellipse at center,rgba(16,185,129,.12),transparent 70%),repeating-linear-gradient(180deg,#052e22 0 10%,#063a2b 10% 20%)">
           <div class="absolute inset-x-0 top-1/2 border-t-2 border-emerald-300/25"></div>
@@ -7049,12 +7139,13 @@ function modalCalificar() {
     <p class="text-[11px] text-slate-500 mt-3">Del 1 al 10. Las calificaciones solo sirven para equilibrar equipos. Las podés cambiar después desde la ficha.</p>`);
 }
 
-// 🧐 Scout: calificó al 80% o más del grupo (con al menos 3 compañeros).
-function marcaScout(id) {
-  if (!D.miembros?.[id]) return '';
+// 🧐 Scout: calificó a todos sus compañeros del grupo (con al menos 3). Si entra alguien
+// nuevo, la pierde hasta que lo califique. Se ve solo en la ficha.
+function esScout(id) {
+  if (!D.miembros?.[id]) return false;
   const otros = [...Object.keys(D.miembros), ...Object.keys(D.grupo.invitados)].filter(x => x !== id);
   const votados = D.notas ? D.notas.votados?.[id] || 0 : otros.filter(t => D.votos[t]?.[id]).length;
-  return otros.length >= 3 && votados / otros.length >= 0.8 ? ' <span class="text-xs" title="Scout: calificó a casi todo el grupo">🧐</span>' : '';
+  return otros.length >= 3 && votados >= otros.length;
 }
 
 // ---------------- 📊 Historial ----------------
@@ -7587,6 +7678,28 @@ const avisoCalificaciones = `
     ${ic('info')} Las calificaciones sirven <b>solo para armar equipos equilibrados</b>. No son un ranking ni se usan para nada más.
   </p>`;
 
+// En la pestaña Partido: los compañeros que todavía no calificaste, con el botón para hacerlo
+// de a uno. "Después" la esconde 3 días.
+function tarjetaSinCalificar() {
+  if (!D.cargado.votos) return '';
+  const faltan = sinMiVoto();
+  if (!faltan.length || Date.now() < Number(guardado.get(LS + 'calif-despues:' + D.gid) || 0)) return '';
+  const caras = faltan.slice(0, 7).map(jugador);
+  return card(`
+    <div class="flex items-start justify-between gap-2">
+      <div class="min-w-0">
+        <h2 class="font-bold">⭐ ${faltan.length === 1 ? 'Te falta calificar a 1 compañero' : `Te faltan calificar ${faltan.length} compañeros`}</h2>
+        <p class="text-xs text-slate-400 mt-0.5">Así los equipos salen más parejos. Es rápido: de a uno, y podés saltear.</p>
+      </div>
+      <button data-action="calif-despues" class="text-xs text-slate-500 hover:text-slate-300 shrink-0 py-1">Después</button>
+    </div>
+    <div class="flex items-center mt-2.5">
+      <div class="flex -space-x-2">${caras.map(p => `<span class="rounded-full ring-2 ring-slate-900">${avatar(p, 28)}</span>`).join('')}</div>
+      ${faltan.length > caras.length ? `<span class="ml-2 text-xs text-slate-400">+${faltan.length - caras.length}</span>` : ''}
+    </div>
+    <button data-action="calificar-rapido" class="${BTN} w-full mt-3 text-sm bg-amber-400 hover:bg-amber-300 text-slate-950">${ic('zap')} Calificar rápido</button>`);
+}
+
 function jugadoresGrid() {
   const uid = miUid();
   const ps = [
@@ -7599,7 +7712,14 @@ function jugadoresGrid() {
       <h2 class="text-lg font-bold">${ic('users', 'text-emerald-400')} Jugadores <span class="text-slate-500 font-normal text-sm">(${ps.length})</span></h2>
       ${pendientes ? `<span class="text-xs text-amber-300">Te faltan calificar ${pendientes}</span>` : ''}
     </div>
-    ${pendientes ? `<button data-action="calificar-rapido" class="${BTN} w-full mb-3 text-sm bg-amber-400 hover:bg-amber-300 text-slate-950">${ic('zap')} Calificar rápido (${pendientes})</button>` : ''}
+    ${pendientes ? `
+      <div class="rounded-xl border border-amber-400/30 bg-amber-400/5 p-3 mb-3">
+        <p class="text-xs font-semibold text-amber-200 mb-2">Te falta calificar a:</p>
+        <div class="flex flex-wrap gap-1.5 mb-3">
+          ${ps.filter(p => p.id !== uid && !D.votos[p.id]?.[uid]).map(p => `<a href="#/jugador/${p.id}" class="inline-flex items-center gap-1.5 rounded-full bg-slate-800 hover:bg-slate-700 pl-0.5 pr-2.5 py-0.5 text-xs">${avatar(p, 22)} ${esc(p.usuario)}</a>`).join('')}
+        </div>
+        <button data-action="calificar-rapido" class="${BTN} w-full text-sm bg-amber-400 hover:bg-amber-300 text-slate-950">${ic('zap')} Calificar rápido (${pendientes})</button>
+      </div>` : ''}
     ${avisoCalificaciones}
     <div class="grid grid-cols-3 sm:grid-cols-4 gap-2">
       ${ps.map(p => {
@@ -7629,7 +7749,7 @@ function vistaFicha(id) {
   const rojas = rojasDe(id);
   const restan = Math.max(0, ...rojas.map(f => 2 - fechasDespues(f, id)));
   return `
-    <a href="#/" class="inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold bg-slate-800/80 hover:bg-slate-700 text-slate-200 transition active:scale-[.98] shrink-0 w-fit">← Volver</a>
+    <button data-action="volver-ficha" class="inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold bg-slate-800/80 hover:bg-slate-700 text-slate-200 transition active:scale-[.98] shrink-0 w-fit">← Volver</button>
     <div class="${CARD} bg-gradient-to-br from-slate-900 to-slate-950">
       <div class="flex items-center gap-4">
         ${fotoLesion(p, avatarAmpliable(p, 96), true)}
@@ -7647,6 +7767,8 @@ function vistaFicha(id) {
               ${'🟥'.repeat(Math.min(rojas.length, 3))} Faltó sin avisar${rojas.length > 1 ? ` · ${rojas.length} veces` : ''}
             </p>
             ${castigado(id) ? '<p class="text-xs text-red-300/80 mt-1">Esta fecha, si se llena la lista, queda de suplente.</p>' : ''}` : ''}
+          ${esScout(id) ? `
+            <p class="mt-1.5 inline-flex items-center gap-1 rounded-full bg-teal-500/15 border border-teal-500/30 px-2.5 py-0.5 text-xs font-bold text-teal-200" title="Calificó a todos sus compañeros">🧐 Scout</p>` : ''}
           ${p.lesionado ? `
             <p class="mt-1.5 inline-flex items-center gap-1 rounded-full bg-orange-500/15 border border-orange-500/30 px-2.5 py-0.5 text-xs font-bold text-orange-200">🤕 Lesionado</p>` : ''}
           ${esHater(id) ? `
@@ -7983,6 +8105,7 @@ function render() {
     asegurarLimiteCupo();
     cuidarPrevia();
     anotarAlEntrar();
+    ofrecerCancha();
   }
   suscribirPendientesInicio();
 }
@@ -8025,7 +8148,15 @@ function renderVistas() {
   pintar(el, vistaPrincipal());
 }
 
+// Desde qué pestaña del grupo se abrió la ficha, para que "Volver" lleve ahí y no siempre a Partido.
+const PESTANAS_GRUPO = ['', '#/', '#/equipos', '#/jugadores'];
+let hashAnterior = location.hash;
 window.addEventListener('hashchange', () => {
+  if (/^#\/jugador\//.test(location.hash)) {
+    if (PESTANAS_GRUPO.includes(hashAnterior)) ui.volverA = hashAnterior || '#/';
+    else if (!/^#\/jugador\//.test(hashAnterior)) ui.volverA = null;
+  }
+  hashAnterior = location.hash;
   if (!/\/arbitro\//.test(location.hash)) { mantenerPantalla(false); ui.arbSel = null; ui.arbCorregir = null; }
   leerInvitacion();
   procesarInvitacion();
@@ -8177,7 +8308,14 @@ const acciones = {
     if (!s.anotados.includes(miUid())) s.anotados.push(miUid());
     s.publico = s.publico.filter(x => x !== miUid());  // si juega, ya no es público
     if (avisoDe(miUid(), s)?.startsWith('no-')) delete s.estados[miUid()];  // si había dicho que no iba, ya no
-  }, '⚽ ¡Anotado!').then(ok => ok && evento('anotarse')),
+  }, '⚽ ¡Anotado!').then(ok => {
+    if (!ok) return ok;
+    evento('anotarse');
+    // Para invitarlo a elegir su lugar en la cancha apenas esté en un equipo (ver ofrecerCancha).
+    guardado.set(LS + 'cancha:' + D.gid, D.grupo.partido.fecha || '-');
+    render();
+    return ok;
+  }),
   'publico-si': () => actualizarGrupo(s => { if (!s.publico.includes(miUid())) s.publico.push(miUid()); }, '📣 ¡Te esperamos en la tribuna!'),
   // Nota al anotarse o motivo para no ir. Tocar el que ya estaba elegido lo saca.
   aviso: ({ t }) => {
@@ -8186,7 +8324,8 @@ const acciones = {
     actualizarGrupo(s => {
       if (sacar) delete s.estados[uid];
       else s.estados[uid] = { f: s.partido.fecha || '', t };
-    }, sacar ? 'Listo, lo saqué' : AVISOS_NO[t] ? '🙅 Listo, avisaste que no vas' : '👍 Listo, quedó avisado');
+    }, sacar ? 'Listo, lo saqué' : AVISOS_NO[t] ? '🙅 Listo, avisaste que no vas' : t === 'arco' ? null : '👍 Listo, quedó avisado')
+      .then(ok => ok && t === 'arco' && !sacar && irAlArco());
   },
   'publico-no': () => actualizarGrupo(s => { s.publico = s.publico.filter(x => x !== miUid()); }, 'Listo'),
   bajar: ({ id }) => {
@@ -8564,6 +8703,11 @@ const acciones = {
     s.solicitudes = {};
   }, '🆚 Equipos armados'),
   'borrar-equipos': () => actualizarGrupo(s => { s.equipos = null; s.solicitudes = {}; s.rehacer = null; }),
+  'poner-al-arco': ({ id }) => {
+    let vuelve = null;
+    return actualizarGrupo(s => { vuelve = ponerAlArco(s, id) || null; })
+      .then(ok => ok && toast(vuelve ? `🧤 ${jugador(id)?.usuario} al arco del otro equipo; ${jugador(vuelve)?.usuario} pasó a su lugar` : `🧤 ${jugador(id)?.usuario} va al arco`));
+  },
   'mover-equipo': ({ id }) => actualizarGrupo(s => {
     const de = s.equipos?.A.includes(id) || s.equipos?.SA?.includes(id) ? 'A' : 'B';
     moverDeEquipo(s, id, otroEquipo(de));
@@ -8614,7 +8758,13 @@ const acciones = {
     a === 'suspender' ? '⏰ Listo: si no se llena, se suspende solo' : a ? '⏰ Listo: si no se llena, te avisamos' : 'Listo'),
   'limite-horas': ({ h }) => actualizarGrupo(s => { s.limiteCupo = { ...s.limiteCupo, horas: Number(h) }; }),
   reactivar: () => actualizarGrupo(s => { delete s.partido.suspendido; }, '✅ Se levantó la suspensión').then(ok => ok && avisar('reactivado')),
+  // Si la ficha se abrió desde una pestaña del grupo, se vuelve ahí con el historial (como el botón Atrás del celu).
+  'volver-ficha': () => {
+    if (ui.volverA && history.length > 1) history.back();
+    else location.hash = '#/';
+  },
   'abrir-voto': ({ id }) => { ui.votoAbierto = id; render(); },
+  'calif-despues': () => { guardado.set(LS + 'calif-despues:' + D.gid, String(Date.now() + 3 * DIA)); render(); },
   'cerrar-voto': () => { ui.votoAbierto = null; render(); },
   'calificar-rapido': ({ ids }) => {
     ui.cola = sinMiVoto(ids ? ids.split(',') : null);
@@ -8639,7 +8789,10 @@ const acciones = {
     return actualizarGrupo(s => {
       if (!s.anotados.includes(miUid())) s.anotados.push(miUid());
       s.publico = s.publico.filter(x => x !== miUid());
-    }, `⚽ ¡Anotado en ${g.nombre}!`, gid).then(ok => ok && evento('anotarse'));
+    }, `⚽ ¡Anotado en ${g.nombre}!`, gid).then(ok => {
+      if (ok) { evento('anotarse'); guardado.set(LS + 'cancha:' + gid, g.partido.fecha || '-'); }
+      return ok;
+    });
   },
   desplegar: ({ id }) => {
     const d = document.getElementById(id).closest('[data-desplegable]');
