@@ -102,6 +102,8 @@ const CONFIG = {
   // AdSense: un banner abajo de todo, solo en fulbo5.com. Vacío = sin anuncios.
   // cliente = "ca-pub-…" (AdSense → Cuenta); bloque = el número del bloque de anuncios.
   adsense: { cliente: 'ca-pub-9018752381542886', bloque: '' },
+  // Cafecito (cafecito.app/<usuario>): botón chico para invitar un café al creador. Vacío = no se muestra.
+  cafecito: '',
   // Google Analytics: el "ID de medición" (G-…) de Firebase → Analytics. Vacío = sin analíticas.
   analytics: 'G-4P1HC1NZPC',
 };
@@ -202,6 +204,7 @@ const colFaltas = g => F.collection(db, 'grupos', g, 'faltas');
 const colBajas = g => F.collection(db, 'grupos', g, 'bajas');
 const colResultados = g => F.collection(db, 'grupos', g, 'resultados');
 const colCuentas = g => F.collection(db, 'grupos', g, 'cuentas');
+const refAliasCuenta = (g, f) => F.doc(db, 'grupos', g, 'cuentas', f, 'privado', 'alias');
 const colTorneoEquipos = g => F.collection(db, 'grupos', g, 'torneoEquipos');
 const colTorneoResultados = g => F.collection(db, 'grupos', g, 'torneoResultados');
 const colRehacer = g => F.collection(db, 'grupos', g, 'rehacer');
@@ -1012,7 +1015,7 @@ A.onAuthStateChanged(auth, user => {
   subsTG = {};
   Object.assign(D, { tg: {}, tgT: {}, tgJug: {}, tgRes: {} });
   nivelesDe = mvpDe = pendientesDe = desafiosDe = null;
-  Object.assign(D, { misGrupos: {}, user, perfil: user ? undefined : null, privado: user ? undefined : null, gid: null, grupo: null, miembros: null, notas: undefined, pendientes: [], resultados: [], votos: {}, niveles: {}, mvp: null, mvps: [], estrellas: {}, cargado: {}, faltas: [], cuentas: [], reportes: [], rehacer: [], bajas: [], torneoEquipos: {}, torneoResultados: {}, desafios: [], torneosInv: [] });
+  Object.assign(D, { misGrupos: {}, user, perfil: user ? undefined : null, privado: user ? undefined : null, gid: null, grupo: null, miembros: null, notas: undefined, pendientes: [], resultados: [], votos: {}, niveles: {}, mvp: null, mvps: [], estrellas: {}, cargado: {}, faltas: [], cuentas: [], aliasCuentas: {}, reportes: [], rehacer: [], bajas: [], torneoEquipos: {}, torneoResultados: {}, desafios: [], torneosInv: [] });
   if (user) {
     subsUser.push(F.onSnapshot(refUsuario(user.uid), s => {
       D.perfil = s.exists() ? s.data() : null;
@@ -1068,7 +1071,7 @@ function elegirGrupo() {
   cortar(subsGrupo);
   cortar(subsMvp);
   nivelesDe = mvpDe = pendientesDe = desafiosDe = null;
-  Object.assign(D, { gid, grupo: null, miembros: null, notas: undefined, pendientes: [], resultados: [], votos: {}, niveles: {}, mvp: null, mvps: [], estrellas: {}, cargado: {}, faltas: [], cuentas: [], reportes: [], rehacer: [], bajas: [], torneoEquipos: {}, torneoResultados: {}, desafios: [], torneosInv: [] });
+  Object.assign(D, { gid, grupo: null, miembros: null, notas: undefined, pendientes: [], resultados: [], votos: {}, niveles: {}, mvp: null, mvps: [], estrellas: {}, cargado: {}, faltas: [], cuentas: [], aliasCuentas: {}, reportes: [], rehacer: [], bajas: [], torneoEquipos: {}, torneoResultados: {}, desafios: [], torneosInv: [] });
   if (!gid) return;
   guardado.set(LS + 'gid', gid);
   subsGrupo.push(F.onSnapshot(refGrupo(gid), s => {
@@ -1081,6 +1084,7 @@ function elegirGrupo() {
     suscribirDesafios();
     suscribirReportes();
     suscribirRehacer();
+    suscribirAliasCuentas();
     render();
   }, e => {
     if (e.code === 'permission-denied') olvidarGrupo(gid, D.privado?.expulsiones?.[gid] ? `🚫 Te expulsaron de ${D.privado.expulsiones[gid].nombre || 'ese grupo'}` : 'Ya no sos parte de ese grupo');
@@ -1139,6 +1143,7 @@ function elegirGrupo() {
   subsGrupo.push(F.onSnapshot(F.query(colCuentas(gid), F.orderBy('fecha', 'desc'), F.limit(4)), qs => {
     D.cuentas = qs.docs.map(d => ({ id: d.id, ...d.data() }));
     D.cargado.cuentas = true;
+    suscribirAliasCuentas();
     render();
   }, e => { console.warn(e.code); D.cargado.cuentas = true; }));
   subsGrupo.push(F.onSnapshot(colBajas(gid), qs => {
@@ -1150,6 +1155,25 @@ function elegirGrupo() {
     D.cargado.faltas = true;
     render();
   }, e => { console.warn(e.code); D.cargado.faltas = true; }));
+}
+
+// El alias del que junta la plata (cuentas/{f}/privado/alias = { alias, de }): lo leen solo los que están
+// en esa cuenta, el cobrador y los admins. Uno se suscribe solo a las cuentas que puede leer.
+const aliasSubs = new Map();
+function suscribirAliasCuentas() {
+  if (!D.gid || !D.grupo) return;
+  const yo = miUid(), vivas = new Set();
+  for (const c of D.cuentas) {
+    if (!(esAdmin() || c.personas?.[yo] || c.cobrador === yo)) continue;
+    const clave = `${D.gid}/${c.id}`;
+    vivas.add(clave);
+    if (aliasSubs.has(clave)) continue;
+    const f = c.id;
+    aliasSubs.set(clave, F.onSnapshot(refAliasCuenta(D.gid, f), s => { D.aliasCuentas[f] = s.exists() ? s.data() : null; render(); },
+      e => { console.warn(e.code); aliasSubs.get(clave)?.(); aliasSubs.delete(clave); }));
+    if (aliasSubs.size === 1) subsGrupo.push(() => { aliasSubs.forEach(c => c()); aliasSubs.clear(); });
+  }
+  for (const [clave, cortar] of aliasSubs) if (!vivas.has(clave)) { cortar(); aliasSubs.delete(clave); delete D.aliasCuentas[clave.split('/')[1]]; }
 }
 
 // Reportes de faltazos: los admins ven todos; los demás, solo los que mandaron.
@@ -2830,6 +2854,13 @@ function tarjetaCuenta() {
       <p class="text-xs">${estado}</p>
       <button class="${BTN_SEC} w-full text-sm">${p?.mail ? 'Cambiar mail' : 'Guardar mail'}</button>
     </form>
+    <form data-form="mi-alias" class="space-y-2 mt-5 pt-4 border-t border-slate-800">
+      <label class="block text-sm text-slate-400">🏦 Tu alias para cobrar (opcional)
+        <input name="alias" value="${esc(D.perfil?.alias || '')}" maxlength="20" autocapitalize="none" spellcheck="false" placeholder="tu.alias.mp" class="${INPUT} mt-1 font-mono">
+      </label>
+      <p class="text-xs text-slate-500">Lo usás cuando te toca juntar la plata de la cancha: aparece solo en esa cuenta y solo para los que están en ella. Nadie más lo puede ver ni cambiar.</p>
+      <button class="${BTN_SEC} w-full text-sm">Guardar alias</button>
+    </form>
     <div class="mt-5 pt-4 border-t border-slate-800">
       <p class="text-sm text-slate-400 mb-2">Entrar con Google</p>
       ${googleDe(D.user) ? `<p class="text-sm flex items-center gap-2">${LOGO_GOOGLE} <span class="text-emerald-400">Vinculada</span> <span class="text-slate-400 truncate">${esc(googleDe(D.user).email || '')}</span></p>`
@@ -3560,7 +3591,7 @@ function navInferior() {
         ${item('#/perfil', 'perfil', 'user', 'Perfil')}
       </div>
       <p class="max-w-2xl mx-auto -mt-1 pb-1.5 text-center text-[10px] text-slate-600">
-        ${CONFIG.publico ? '<a href="#/terminos" class="hover:text-slate-300">Términos</a> · <a href="#/privacidad" class="hover:text-slate-300">Privacidad</a> · ' : ''}<a href="#/ayuda" class="hover:text-slate-300">Ayuda</a>
+        ${CONFIG.publico ? '<a href="#/terminos" class="hover:text-slate-300">Términos</a> · <a href="#/privacidad" class="hover:text-slate-300">Privacidad</a> · ' : ''}<a href="#/ayuda" class="hover:text-slate-300">Ayuda</a>${CONFIG.cafecito ? ` · <a href="https://cafecito.app/${encodeURIComponent(CONFIG.cafecito)}" target="_blank" rel="noopener" class="hover:text-amber-200">☕ Invitame un cafecito</a>` : ''}
       </p>
     </div>`;
 }
@@ -3886,7 +3917,7 @@ function vistaReglas() {
       'Arriba aparecen los <b>avisos importantes</b>: si alguien se bajó, si faltan jugadores para hoy o mañana, o si el partido se <b>suspendió</b>. Todos quedan en la <b>' + ic('bell') + ' campanita</b> de arriba (el número rojo son los que no viste) y desde ahí activás las notificaciones al celu.',
       'Podés <b>instalar Fulbo como app</b> (mirá la guía de arriba).',
       'Si el admin cargó la ciudad, arriba ves el <b>pronóstico del clima</b> para la hora del partido (aparece cuando faltan 16 días o menos).',
-      'Desde el día del partido, un admin arma <b>💰 La cuenta</b>: pone cuánto salió la cancha y se divide entre los que jugaron (puede sumar o sacar gente). Elige quién junta la plata, que puede poner su alias. Cada uno elige cómo paga (efectivo, transferencia u otro), con cuánto, y toca <b>Ya pagué</b>; el que junta la plata lo confirma. Todos ven quién pagó y quién falta.',
+      'Desde el día del partido, un admin arma <b>💰 La cuenta</b>: pone cuánto salió la cancha y se divide entre los que jugaron (puede sumar o sacar gente). Elige quién junta la plata; ese puede poner su alias (lo ven solo los que están en esa cuenta y nadie más lo puede cambiar). Cada uno elige cómo paga (efectivo, transferencia u otro), con cuánto, y toca <b>Ya pagué</b>; el que junta la plata lo confirma. Todos ven quién pagó y quién falta.',
     ])}
     ${seccion(ic('swords') + ' Equipos', [
       'Desde que hay <b>2 anotados</b>, los equipos se arman <b>solos</b> y se rearman cada vez que alguien entra o sale. Al rearmarse, <b>cada uno sigue en el lugar que eligió en la cancha</b>: si dos eligieron el mismo, van uno de cada lado y, si igual se pisan, se lo queda el que se anotó primero. El admin elige en <b>Administrar → Partido → Armado de equipos</b> si son <b>equilibrados</b> (por defecto) o <b>al azar</b>, o si los arma a mano. Los admins y los <b>armadores</b> también los pueden rearmar o pasar gente de un equipo al otro.',
@@ -6917,7 +6948,8 @@ function limpiarFecha(f) {
 }
 
 // ---------------- 💰 La cuenta de la cancha ----------------
-// grupos/{g}/cuentas/{fecha} = { fecha, total, cobrador, alias, personas: { id: { n, medio, entrego, dice, ok } }, por, ts }.
+// grupos/{g}/cuentas/{fecha} = { fecha, total, cobrador, personas: { id: { n, medio, entrego, dice, ok } }, por, ts }.
+// El alias del cobrador va aparte (cuentas/{f}/privado/alias): lo ven solo los de esa cuenta y lo pone solo él.
 // La arma un admin con los que jugaron; él o el cobrador suman o sacan gente. Cada uno dice cómo paga y avisa
 // "ya pagué"; el cobrador (o un admin) confirma. La ven todos, así nadie se queda sin pagar.
 const MEDIOS = { efectivo: '💵 Efectivo', transferencia: '🏦 Transferencia', otro: '🤝 Otro' };
@@ -6928,7 +6960,11 @@ const cuotaDe = c => { const n = Object.keys(c.personas || {}).length; return n 
 const puedeCobrar = c => esAdmin() || c.cobrador === miUid();
 const estadoPago = (c, id) => id === c.cobrador ? 'cobra' : c.personas[id]?.ok ? 'ok' : c.personas[id]?.dice ? 'dice' : 'debe';
 const nombrePersona = (id, nombres = {}) => jugador(id)?.usuario || D.miembros?.[id]?.usuario || nombres[id] || 'Alguien';
-const cambiarCuenta = (f, datos, msg) => act(() => F.updateDoc(F.doc(colCuentas(D.gid), f), datos), msg);
+// (Las cuentas viejas tenían el alias adentro, visible para todo el grupo: se borra en la próxima escritura.)
+const cambiarCuenta = (f, datos, msg) => act(() => F.updateDoc(F.doc(colCuentas(D.gid), f), { ...datos, ...(cuentaDe(f)?.alias !== undefined ? { alias: F.deleteField() } : {}) }), msg);
+const aliasDeCuenta = c => { const a = D.aliasCuentas[c.id]; return a && a.de === c.cobrador ? a.alias : ''; };
+const ALIAS_OK = /^[A-Za-z0-9.-]{6,20}$/;
+const ponerAliasCuenta = (f, alias) => act(() => F.setDoc(refAliasCuenta(D.gid, f), { alias, de: miUid() }), '🏦 Alias puesto en la cuenta');
 
 function numerosCuenta(c) {
   const cuota = cuotaDe(c), ids = Object.keys(c.personas || {});
@@ -6970,14 +7006,17 @@ function armarCuenta() {
   if (!f || cuentaDe(f.fecha)) return;
   const personas = Object.fromEntries(f.ids.slice(0, 60).map(id => [id, { n: nombrePersona(id, f.nombres) }]));
   ui.cuentaEditar = true;
-  return act(() => F.setDoc(F.doc(colCuentas(D.gid), f.fecha), { fecha: f.fecha, total: 0, cobrador: miUid(), alias: '', personas, por: miUid(), ts: Date.now() }),
-    '💰 Listo: poné cuánto salió la cancha');
+  const alias = D.perfil?.alias;
+  return act(async () => {
+    await F.setDoc(F.doc(colCuentas(D.gid), f.fecha), { fecha: f.fecha, total: 0, cobrador: miUid(), personas, por: miUid(), ts: Date.now() });
+    if (alias) await F.setDoc(refAliasCuenta(D.gid, f.fecha), { alias, de: miUid() });
+  }, '💰 Listo: poné cuánto salió la cancha');
 }
 
 function mensajeCuenta(c) {
   const k = numerosCuenta(c), n = id => c.personas[id].n;
   const L = [`💰 *LA CUENTA* (${fechaLinda(c.id)})`, `Total ${plata(c.total)} · ${plata(k.cuota)} cada uno (${k.ids.length})`, `Junta la plata: *${n(c.cobrador) || nombrePersona(c.cobrador)}*`];
-  if (c.alias) L.push(`🏦 Alias: ${c.alias}`);
+  if (aliasDeCuenta(c)) L.push(`🏦 Alias: ${aliasDeCuenta(c)}`);
   if (k.pagaron.length) L.push('', `✅ *Pagaron (${k.pagaron.length})*`, ...k.pagaron.map(id => `• ${n(id)}`));
   const faltan = [...k.dicen, ...k.deben];
   if (faltan.length) L.push('', `⏳ *Faltan pagar (${faltan.length})*`, ...faltan.map(id => `• ${n(id)}${estadoPago(c, id) === 'dice' ? ' _(dice que pagó)_' : ''}`));
@@ -7000,6 +7039,7 @@ function tarjetaPlata() {
   }
   const k = numerosCuenta(c), yo = miUid(), f = c.id, mia = c.personas[yo], cobra = puedeCobrar(c);
   const nom = id => c.personas[id]?.n || nombrePersona(id);
+  const alias = aliasDeCuenta(c), miAlias = D.perfil?.alias || '';
   const editar = cobra && (ui.cuentaEditar || !c.total);
   const chipEstado = id => ({
     cobra: '<span class="rounded-full px-2 py-0.5 text-[11px] font-bold bg-sky-500/20 text-sky-200">Junta la plata</span>',
@@ -7034,8 +7074,8 @@ function tarjetaPlata() {
             <button class="${BTN_CHIP}">OK</button>
           </form>
           ${mia.entrego > k.cuota ? `<p class="text-xs text-amber-200 mt-1.5">Te tienen que dar <b>${plata(mia.entrego - k.cuota)}</b> de vuelto.</p>` : ''}` : ''}
-        ${mia.medio === 'transferencia' ? (c.alias
-          ? `<p class="text-xs text-slate-300 mt-2.5">Transferile a <b>${esc(nom(c.cobrador))}</b>: <button data-action="cuenta-copiar-alias" data-f="${f}" class="${BTN_CHIP} !py-1 font-mono">${esc(c.alias)} ${ic('copy')}</button></p>`
+        ${mia.medio === 'transferencia' ? (alias
+          ? `<p class="text-xs text-slate-300 mt-2.5">Transferile a <b>${esc(nom(c.cobrador))}</b>: <button data-action="cuenta-copiar-alias" data-f="${f}" class="${BTN_CHIP} !py-1 font-mono">${esc(alias)} ${ic('copy')}</button></p>`
           : `<p class="text-xs text-slate-400 mt-2.5">${esc(nom(c.cobrador))} todavía no puso su alias: pedíselo.</p>`) : ''}
         <button data-action="cuenta-dice" data-f="${f}" class="${BTN} w-full mt-3 text-sm ${mia.dice ? 'bg-slate-800 text-amber-200' : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'}">${mia.dice ? '🕓 Avisaste que pagaste · deshacer' : '🙌 Ya pagué'}</button>
         ${mia.dice ? `<p class="text-xs text-slate-400 mt-1.5 text-center">Falta que ${esc(nom(c.cobrador))} lo confirme.</p>` : ''}`}
@@ -7069,10 +7109,10 @@ function tarjetaPlata() {
       ${yo === c.cobrador ? `
         <form data-form="cuenta-alias" class="flex items-center gap-2">
           <input type="hidden" name="f" value="${f}">
-          <input name="alias" value="${esc(c.alias || '')}" maxlength="20" autocapitalize="none" spellcheck="false" placeholder="Tu alias (opcional)" class="${INPUT} !py-2 font-mono">
+          <input name="alias" value="${esc(alias || miAlias)}" maxlength="20" autocapitalize="none" spellcheck="false" placeholder="Tu alias (opcional)" class="${INPUT} !py-2 font-mono">
           <button class="${BTN_SEC} text-sm shrink-0 !py-2">Guardar</button>
         </form>
-        <p class="text-[11px] text-slate-500 -mt-2">Lo ven solo los del grupo, para transferirte. Poné solo el alias: nunca claves ni códigos.</p>` : ''}
+        <p class="text-[11px] text-slate-500 -mt-2">Lo ven solo los que están en esta cuenta, para transferirte. Nadie más lo puede cambiar. Poné solo el alias: nunca claves ni códigos.</p>` : ''}
       <div><p class="text-xs text-slate-400 mb-1.5">Sumar a la cuenta</p>
         ${sumables.length ? `<div class="flex flex-wrap gap-1.5 mb-2">${sumables.map(p => `<button data-action="cuenta-sumar" data-f="${f}" data-id="${p.id}" class="${BTN_CHIP}">${esc(p.usuario)} <span class="text-emerald-400">+</span></button>`).join('')}</div>` : ''}
         <form data-form="cuenta-externo" class="flex gap-2">
@@ -7088,7 +7128,8 @@ function tarjetaPlata() {
       <div class="min-w-0">
         <h2 class="text-lg font-bold">💰 La cuenta <span class="text-sm font-medium text-slate-400">· ${esc(fechaLinda(f))}</span></h2>
         <p class="text-sm text-slate-300">${c.total ? `Total <b>${plata(c.total)}</b> · <b>${plata(k.cuota)}</b> cada uno (${k.ids.length})` : cobra ? 'Poné cuánto salió la cancha' : 'Todavía no pusieron cuánto salió'}</p>
-        <p class="text-xs text-slate-400 mt-0.5">Junta la plata: <b class="text-slate-200">${esc(nom(c.cobrador))}</b>${c.alias ? ` · alias <button data-action="cuenta-copiar-alias" data-f="${f}" class="font-mono text-sky-300 underline decoration-dotted">${esc(c.alias)}</button>` : ''}</p>
+        <p class="text-xs text-slate-400 mt-0.5">Junta la plata: <b class="text-slate-200">${esc(nom(c.cobrador))}</b>${alias ? ` · alias <button data-action="cuenta-copiar-alias" data-f="${f}" class="font-mono text-sky-300 underline decoration-dotted">${esc(alias)}</button>` : ''}</p>
+        ${yo === c.cobrador && !alias && miAlias ? `<button data-action="cuenta-usar-alias" data-f="${f}" class="${BTN_CHIP} mt-1.5">🏦 Poner mi alias (${esc(miAlias)})</button>` : ''}
       </div>
       ${cobra && c.total ? `<button data-action="cuenta-editar" class="${BTN_CHIP} shrink-0">${ui.cuentaEditar ? 'Listo' : `${ic('pencil')} Editar`}</button>` : ''}
     </div>
@@ -8441,7 +8482,7 @@ async function escribirPerfil(cambio, msg = '💾 Guardado') {
     ...cambio,
   };
   return act(async () => {
-    await F.setDoc(refUsuario(uid), { ...datos, grupos: actual.grupos || [], creado: actual.creado || Date.now(), ...(actual.pendientes?.length ? { pendientes: actual.pendientes } : {}) });
+    await F.setDoc(refUsuario(uid), { ...datos, grupos: actual.grupos || [], creado: actual.creado || Date.now(), ...(actual.pendientes?.length ? { pendientes: actual.pendientes } : {}), ...(actual.alias ? { alias: actual.alias } : {}) });
     // La ficha se copia en cada grupo para que solo la vean sus miembros.
     await Promise.allSettled((actual.grupos || []).map(g => F.updateDoc(F.doc(colMiembros(g.id), uid), datos)));
   }, msg);
@@ -9111,11 +9152,16 @@ const acciones = {
     if (x && await confirmar(`¿Sacar a ${x.n} de la cuenta? La cuota de los demás se recalcula.`, { si: 'Sacar' })) cambiarCuenta(f, { [`personas.${id}`]: F.deleteField() });
   },
   'cuenta-sumar': ({ f, id }) => cambiarCuenta(f, { [`personas.${id}`]: { n: nombrePersona(id) } }),
-  'cuenta-cobrador': ({ f, id }) => esAdmin() && cambiarCuenta(f, { cobrador: id, alias: '' }, `💰 Ahora junta la plata ${cuentaDe(f)?.personas[id]?.n || ''}`),
-  'cuenta-copiar-alias': ({ f }) => { const c = cuentaDe(f); if (c?.alias) copiar(c.alias, '📋 Alias copiado'); },
+  'cuenta-cobrador': ({ f, id }) => {
+    if (!esAdmin()) return;
+    F.deleteDoc(refAliasCuenta(D.gid, f)).catch(() => {});
+    return cambiarCuenta(f, { cobrador: id }, `💰 Ahora junta la plata ${cuentaDe(f)?.personas[id]?.n || ''}`);
+  },
+  'cuenta-copiar-alias': ({ f }) => { const c = cuentaDe(f), a = c && aliasDeCuenta(c); if (a) copiar(a, '📋 Alias copiado'); },
+  'cuenta-usar-alias': ({ f }) => { if (D.perfil?.alias) ponerAliasCuenta(f, D.perfil.alias); },
   'cuenta-copiar': ({ f }) => { const c = cuentaDe(f); if (c) copiar(mensajeCuenta(c), '📋 Cuenta copiada. Pegala en el grupo'); },
   'cuenta-borrar': async ({ f }) => {
-    if (await confirmar('¿Borrar la cuenta de esta fecha? Se pierde quién pagó.', { si: 'Borrar' })) act(() => F.deleteDoc(F.doc(colCuentas(D.gid), f)), 'Cuenta borrada');
+    if (await confirmar('¿Borrar la cuenta de esta fecha? Se pierde quién pagó.', { si: 'Borrar' })) act(async () => { await F.deleteDoc(refAliasCuenta(D.gid, f)).catch(() => {}); await F.deleteDoc(F.doc(colCuentas(D.gid), f)); }, 'Cuenta borrada');
   },
   'cargar-fecha': ({ fecha }) => { ui.cargarFecha = ui.cargarFecha === fecha ? null : fecha; render(); },
   'descartar-resultado': ({ fecha }) => { guardado.set(`${LS}sinResultado:${D.gid}`, [...descartadas(), fecha].slice(-10).join(',')); render(); },
@@ -9406,9 +9452,17 @@ const formularios = {
     return cambiarCuenta(f.get('f'), { total }, '💰 Importe guardado');
   },
   'cuenta-alias': f => {
+    const alias = String(f.get('alias') || '').trim(), fecha = f.get('f');
+    if (alias && !ALIAS_OK.test(alias)) return toast('El alias tiene de 6 a 20 letras, números, puntos o guiones');
+    if (!alias) return act(() => F.deleteDoc(refAliasCuenta(D.gid, fecha)), 'Alias sacado de la cuenta');
+    // También queda como mi alias (Perfil), para no escribirlo cada vez.
+    if (alias !== D.perfil?.alias) F.updateDoc(refUsuario(miUid()), { alias }).catch(e => console.warn(e.code));
+    return ponerAliasCuenta(fecha, alias);
+  },
+  'mi-alias': f => {
     const alias = String(f.get('alias') || '').trim();
-    if (alias && !/^[A-Za-z0-9.-]{6,20}$/.test(alias)) return toast('El alias tiene de 6 a 20 letras, números, puntos o guiones');
-    return cambiarCuenta(f.get('f'), { alias }, alias ? '🏦 Alias guardado' : 'Alias borrado');
+    if (alias && !ALIAS_OK.test(alias)) return toast('El alias tiene de 6 a 20 letras, números, puntos o guiones');
+    return act(() => F.updateDoc(refUsuario(miUid()), { alias: alias || F.deleteField() }), alias ? '🏦 Alias guardado' : 'Alias borrado');
   },
   'cuenta-entrego': f => {
     const n = Math.round(Number(String(f.get('entrego') || '').replace(/[^0-9]/g, '')));

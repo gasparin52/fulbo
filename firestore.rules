@@ -68,11 +68,13 @@ service cloud.firestore {
     }
     function nota(s, k) { return s[k] is int && s[k] >= 1 && s[k] <= 10; }
 
-    // Datos privados de cada usuario (su ficha y la lista de sus grupos).
+    // Datos privados de cada usuario (su ficha, la lista de sus grupos y su alias para cobrar).
+    function aliasValido(a) { return a is string && a.matches('[A-Za-z0-9.-]{6,20}'); }
     match /usuarios/{u} {
       allow read: if logueado() && uid() == u;
       allow create, update: if logueado() && uid() == u
-        && request.resource.data.keys().hasOnly(['usuario', 'edad', 'posicion', 'foto', 'lesionado', 'cuadro', 'grupos', 'creado', 'pendientes'])
+        && request.resource.data.keys().hasOnly(['usuario', 'edad', 'posicion', 'foto', 'lesionado', 'cuadro', 'grupos', 'creado', 'pendientes', 'alias'])
+        && (!('alias' in request.resource.data) || aliasValido(request.resource.data.alias))
         && perfilValido(request.resource.data)
         && request.resource.data.grupos is list && request.resource.data.grupos.size() <= 20
         && request.resource.data.get('pendientes', []) is list && request.resource.data.get('pendientes', []).size() <= 20;
@@ -507,19 +509,15 @@ service cloud.firestore {
       // La cuenta de la cancha de cada fecha: cuánto sale, quién junta la plata (cobrador) y cómo paga cada uno.
       // La ven todos los del grupo. El admin la arma y la edita; el cobrador también (pero no cambia de cobrador).
       // Cada uno solo toca lo suyo: cómo paga, con cuánto y "ya pagué". Confirmar que pagó (ok) es del cobrador o un admin.
-      // El alias lo pone solo el propio cobrador (nadie puede poner el alias de otro).
+      // El alias del cobrador no va acá (lo vería todo el grupo): va en cuentas/{f}/privado/alias (abajo).
+      // Las cuentas viejas tenían 'alias' adentro: se puede borrar o dejar vacío, pero no poner uno.
       function cuentaValida(d) {
         return d.keys().hasOnly(['fecha', 'total', 'cobrador', 'alias', 'personas', 'por', 'ts'])
           && d.total is int && d.total >= 0 && d.total <= 100000000
           && d.cobrador is string
-          && d.alias is string && d.alias.size() <= 40
+          && d.get('alias', '') == ''
           && d.personas is map && d.personas.size() <= 60
           && d.ts is int;
-      }
-      function aliasOk() {
-        let n = request.resource.data;
-        return n.alias == '' || uid() == n.cobrador
-          || (resource != null && n.alias == resource.data.alias && n.cobrador == resource.data.cobrador);
       }
       function miPago() {
         let n = request.resource.data.personas;
@@ -533,13 +531,24 @@ service cloud.firestore {
       match /cuentas/{f} {
         allow read: if esMiembro(g);
         allow create: if esAdmin(g) && cuentaValida(request.resource.data)
-          && request.resource.data.fecha == f && request.resource.data.por == uid() && aliasOk();
+          && request.resource.data.fecha == f && request.resource.data.por == uid();
         allow update: if cuentaValida(request.resource.data) && request.resource.data.fecha == resource.data.fecha && (
-          (esAdmin(g) && aliasOk())
+          esAdmin(g)
           || (uid() == resource.data.cobrador && request.resource.data.cobrador == resource.data.cobrador && esMiembro(g))
-          || (esMiembro(g) && cambia().hasOnly(['personas']) && miPago())
+          || (esMiembro(g) && cambia().hasOnly(['personas', 'alias']) && miPago())
         );
         allow delete: if esAdmin(g);
+
+        // El alias del que junta la plata: lo leen solo los que están en esta cuenta, el cobrador y los admins.
+        // Lo pone o lo cambia solo el propio cobrador (de == él): nadie puede poner ni cambiar el alias de otro.
+        match /privado/{x} {
+          function laCuenta() { return get(/databases/$(database)/documents/grupos/$(g)/cuentas/$(f)).data; }
+          allow read: if logueado() && (esAdmin(g) || uid() in laCuenta().personas || uid() == laCuenta().cobrador);
+          allow create, update: if x == 'alias' && logueado() && esMiembro(g) && uid() == laCuenta().cobrador
+            && request.resource.data.keys().hasOnly(['alias', 'de'])
+            && request.resource.data.de == uid() && aliasValido(request.resource.data.alias);
+          allow delete: if esAdmin(g) || (logueado() && uid() == resource.data.de);
+        }
       }
 
       // Nombre, colores y diseño de cada equipo del torneo interno: los elige su capitán o un admin.
