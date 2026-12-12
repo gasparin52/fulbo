@@ -504,6 +504,44 @@ service cloud.firestore {
         allow delete: if esAdmin(g);
       }
 
+      // La cuenta de la cancha de cada fecha: cuánto sale, quién junta la plata (cobrador) y cómo paga cada uno.
+      // La ven todos los del grupo. El admin la arma y la edita; el cobrador también (pero no cambia de cobrador).
+      // Cada uno solo toca lo suyo: cómo paga, con cuánto y "ya pagué". Confirmar que pagó (ok) es del cobrador o un admin.
+      // El alias lo pone solo el propio cobrador (nadie puede poner el alias de otro).
+      function cuentaValida(d) {
+        return d.keys().hasOnly(['fecha', 'total', 'cobrador', 'alias', 'personas', 'por', 'ts'])
+          && d.total is int && d.total >= 0 && d.total <= 100000000
+          && d.cobrador is string
+          && d.alias is string && d.alias.size() <= 40
+          && d.personas is map && d.personas.size() <= 60
+          && d.ts is int;
+      }
+      function aliasOk() {
+        let n = request.resource.data;
+        return n.alias == '' || uid() == n.cobrador
+          || (resource != null && n.alias == resource.data.alias && n.cobrador == resource.data.cobrador);
+      }
+      function miPago() {
+        let n = request.resource.data.personas;
+        let v = resource.data.personas;
+        return uid() in v && n.diff(v).affectedKeys().hasOnly([uid()])
+          && n[uid()].diff(v[uid()]).affectedKeys().hasOnly(['medio', 'entrego', 'dice'])
+          && n[uid()].get('medio', '') in ['', 'efectivo', 'transferencia', 'otro']
+          && n[uid()].get('entrego', 0) is int && n[uid()].get('entrego', 0) >= 0
+          && n[uid()].get('dice', false) is bool;
+      }
+      match /cuentas/{f} {
+        allow read: if esMiembro(g);
+        allow create: if esAdmin(g) && cuentaValida(request.resource.data)
+          && request.resource.data.fecha == f && request.resource.data.por == uid() && aliasOk();
+        allow update: if cuentaValida(request.resource.data) && request.resource.data.fecha == resource.data.fecha && (
+          (esAdmin(g) && aliasOk())
+          || (uid() == resource.data.cobrador && request.resource.data.cobrador == resource.data.cobrador && esMiembro(g))
+          || (esMiembro(g) && cambia().hasOnly(['personas']) && miPago())
+        );
+        allow delete: if esAdmin(g);
+      }
+
       // Nombre, colores y diseño de cada equipo del torneo interno: los elige su capitán o un admin.
       // El documento se llama como el número del equipo y vale solo para el torneo actual (torneo = creado).
       match /torneoEquipos/{i} {

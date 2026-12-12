@@ -201,6 +201,7 @@ const colReportes = g => F.collection(db, 'grupos', g, 'reportes');
 const colFaltas = g => F.collection(db, 'grupos', g, 'faltas');
 const colBajas = g => F.collection(db, 'grupos', g, 'bajas');
 const colResultados = g => F.collection(db, 'grupos', g, 'resultados');
+const colCuentas = g => F.collection(db, 'grupos', g, 'cuentas');
 const colTorneoEquipos = g => F.collection(db, 'grupos', g, 'torneoEquipos');
 const colTorneoResultados = g => F.collection(db, 'grupos', g, 'torneoResultados');
 const colRehacer = g => F.collection(db, 'grupos', g, 'rehacer');
@@ -1011,7 +1012,7 @@ A.onAuthStateChanged(auth, user => {
   subsTG = {};
   Object.assign(D, { tg: {}, tgT: {}, tgJug: {}, tgRes: {} });
   nivelesDe = mvpDe = pendientesDe = desafiosDe = null;
-  Object.assign(D, { misGrupos: {}, user, perfil: user ? undefined : null, privado: user ? undefined : null, gid: null, grupo: null, miembros: null, notas: undefined, pendientes: [], resultados: [], votos: {}, niveles: {}, mvp: null, mvps: [], estrellas: {}, cargado: {}, faltas: [], reportes: [], rehacer: [], bajas: [], torneoEquipos: {}, torneoResultados: {}, desafios: [], torneosInv: [] });
+  Object.assign(D, { misGrupos: {}, user, perfil: user ? undefined : null, privado: user ? undefined : null, gid: null, grupo: null, miembros: null, notas: undefined, pendientes: [], resultados: [], votos: {}, niveles: {}, mvp: null, mvps: [], estrellas: {}, cargado: {}, faltas: [], cuentas: [], reportes: [], rehacer: [], bajas: [], torneoEquipos: {}, torneoResultados: {}, desafios: [], torneosInv: [] });
   if (user) {
     subsUser.push(F.onSnapshot(refUsuario(user.uid), s => {
       D.perfil = s.exists() ? s.data() : null;
@@ -1067,7 +1068,7 @@ function elegirGrupo() {
   cortar(subsGrupo);
   cortar(subsMvp);
   nivelesDe = mvpDe = pendientesDe = desafiosDe = null;
-  Object.assign(D, { gid, grupo: null, miembros: null, notas: undefined, pendientes: [], resultados: [], votos: {}, niveles: {}, mvp: null, mvps: [], estrellas: {}, cargado: {}, faltas: [], reportes: [], rehacer: [], bajas: [], torneoEquipos: {}, torneoResultados: {}, desafios: [], torneosInv: [] });
+  Object.assign(D, { gid, grupo: null, miembros: null, notas: undefined, pendientes: [], resultados: [], votos: {}, niveles: {}, mvp: null, mvps: [], estrellas: {}, cargado: {}, faltas: [], cuentas: [], reportes: [], rehacer: [], bajas: [], torneoEquipos: {}, torneoResultados: {}, desafios: [], torneosInv: [] });
   if (!gid) return;
   guardado.set(LS + 'gid', gid);
   subsGrupo.push(F.onSnapshot(refGrupo(gid), s => {
@@ -1134,6 +1135,12 @@ function elegirGrupo() {
     D.cargado.resultados = true;
     render();
   }, e => console.warn(e.code)));
+  // La cuenta de la cancha de las últimas fechas.
+  subsGrupo.push(F.onSnapshot(F.query(colCuentas(gid), F.orderBy('fecha', 'desc'), F.limit(4)), qs => {
+    D.cuentas = qs.docs.map(d => ({ id: d.id, ...d.data() }));
+    D.cargado.cuentas = true;
+    render();
+  }, e => { console.warn(e.code); D.cargado.cuentas = true; }));
   subsGrupo.push(F.onSnapshot(colBajas(gid), qs => {
     D.bajas = qs.docs.map(d => ({ id: d.id, ...d.data() }));
     render();
@@ -3527,7 +3534,7 @@ function vistaPrincipal() {
     : t === 'jugadores' ? [jugadoresGrid()]
     : t === 'torneo' ? [cartelera(), vistaTorneo()]
     : t === 'amistoso' ? [cartelera(), vistaAmistoso()]
-    : [cartelera(), tarjetaDesafios(), tarjetasInvTG(), header(d), avisoPendientes(), avisoTorneo(), tarjetaArbitro(), tarjetaAvisos(d), tarjetaPartido(), tarjetaResultadoPendiente(), tarjetaResultado(), tarjetaMvp(), tarjetaFaltas(), miEstado(d), lista(d), tarjetaSinCalificar(), tarjetaModos(), tarjetaPublico(), tarjetaUltimo(), tarjetaHistorialGrupo()];
+    : [cartelera(), tarjetaDesafios(), tarjetasInvTG(), header(d), avisoPendientes(), avisoTorneo(), tarjetaArbitro(), tarjetaAvisos(d), tarjetaPartido(), tarjetaResultadoPendiente(), tarjetaResultado(), tarjetaPlata(), tarjetaMvp(), tarjetaFaltas(), miEstado(d), lista(d), tarjetaSinCalificar(), tarjetaModos(), tarjetaPublico(), tarjetaUltimo(), tarjetaHistorialGrupo()];
   return [topBar(), tabsGrupo(), tarjetaMail(), ...contenido, pie()].join('');
 }
 
@@ -3879,6 +3886,7 @@ function vistaReglas() {
       'Arriba aparecen los <b>avisos importantes</b>: si alguien se bajó, si faltan jugadores para hoy o mañana, o si el partido se <b>suspendió</b>. Todos quedan en la <b>' + ic('bell') + ' campanita</b> de arriba (el número rojo son los que no viste) y desde ahí activás las notificaciones al celu.',
       'Podés <b>instalar Fulbo como app</b> (mirá la guía de arriba).',
       'Si el admin cargó la ciudad, arriba ves el <b>pronóstico del clima</b> para la hora del partido (aparece cuando faltan 16 días o menos).',
+      'Desde el día del partido, un admin arma <b>💰 La cuenta</b>: pone cuánto salió la cancha y se divide entre los que jugaron (puede sumar o sacar gente). Elige quién junta la plata, que puede poner su alias. Cada uno elige cómo paga (efectivo, transferencia u otro), con cuánto, y toca <b>Ya pagué</b>; el que junta la plata lo confirma. Todos ven quién pagó y quién falta.',
     ])}
     ${seccion(ic('swords') + ' Equipos', [
       'Desde que hay <b>2 anotados</b>, los equipos se arman <b>solos</b> y se rearman cada vez que alguien entra o sale. Al rearmarse, <b>cada uno sigue en el lugar que eligió en la cancha</b>: si dos eligieron el mismo, van uno de cada lado y, si igual se pisan, se lo queda el que se anotó primero. El admin elige en <b>Administrar → Partido → Armado de equipos</b> si son <b>equilibrados</b> (por defecto) o <b>al azar</b>, o si los arma a mano. Los admins y los <b>armadores</b> también los pueden rearmar o pasar gente de un equipo al otro.',
@@ -6908,6 +6916,189 @@ function limpiarFecha(f) {
   D.reportes.filter(x => x.fecha === f).forEach(x => borrar(F.doc(colReportes(D.gid), x.id)));
 }
 
+// ---------------- 💰 La cuenta de la cancha ----------------
+// grupos/{g}/cuentas/{fecha} = { fecha, total, cobrador, alias, personas: { id: { n, medio, entrego, dice, ok } }, por, ts }.
+// La arma un admin con los que jugaron; él o el cobrador suman o sacan gente. Cada uno dice cómo paga y avisa
+// "ya pagué"; el cobrador (o un admin) confirma. La ven todos, así nadie se queda sin pagar.
+const MEDIOS = { efectivo: '💵 Efectivo', transferencia: '🏦 Transferencia', otro: '🤝 Otro' };
+const plata = n => '$' + Math.round(n || 0).toLocaleString('es-AR');
+const cuentaDe = f => D.cuentas.find(c => c.id === f);
+// Cada uno paga lo mismo, redondeado para arriba a $10.
+const cuotaDe = c => { const n = Object.keys(c.personas || {}).length; return n && c.total ? Math.ceil(c.total / n / 10) * 10 : 0; };
+const puedeCobrar = c => esAdmin() || c.cobrador === miUid();
+const estadoPago = (c, id) => id === c.cobrador ? 'cobra' : c.personas[id]?.ok ? 'ok' : c.personas[id]?.dice ? 'dice' : 'debe';
+const nombrePersona = (id, nombres = {}) => jugador(id)?.usuario || D.miembros?.[id]?.usuario || nombres[id] || 'Alguien';
+const cambiarCuenta = (f, datos, msg) => act(() => F.updateDoc(F.doc(colCuentas(D.gid), f), datos), msg);
+
+function numerosCuenta(c) {
+  const cuota = cuotaDe(c), ids = Object.keys(c.personas || {});
+  const por = e => ids.filter(id => estadoPago(c, id) === e);
+  const pagaron = ids.filter(id => ['ok', 'cobra'].includes(estadoPago(c, id)));
+  const medio = m => por('ok').filter(id => c.personas[id].medio === m).length * cuota;
+  return {
+    cuota, ids, pagaron, deben: por('debe'), dicen: por('dice'),
+    juntado: pagaron.length * cuota, falta: (ids.length - pagaron.length) * cuota,
+    efectivo: medio('efectivo'), transferencia: medio('transferencia'),
+    sobra: cuota * ids.length - (c.total || 0),
+    vueltos: ids.filter(id => estadoPago(c, id) !== 'cobra' && c.personas[id].medio === 'efectivo' && (c.personas[id].entrego || 0) > cuota)
+      .map(id => ({ id, v: c.personas[id].entrego - cuota })),
+  };
+}
+
+// La que se muestra: la de la fecha actual o, si quedó alguien debiendo, la de una fecha anterior (3 semanas).
+function cuentaVisible() {
+  const p = D.grupo.partido;
+  if (p.fecha && cuentaDe(p.fecha)) return cuentaDe(p.fecha);
+  return D.cuentas.find(c => c.id < (p.fecha || '9999') && Date.parse(c.id + 'T12:00:00-03:00') > Date.now() - 21 * DIA
+    && Object.keys(c.personas || {}).some(id => ['debe', 'dice'].includes(estadoPago(c, id)))) || null;
+}
+// Admin: de qué fecha se arma la cuenta y con quiénes (los que jugaron). Desde el día del partido.
+function fechaParaCuenta() {
+  const p = D.grupo.partido;
+  if (p.fecha && !p.suspendido && (fasePartido() !== 'normal' || p.fecha <= hoyArg())) {
+    const eq = D.grupo.equipos, d = derivar();
+    const ids = eq && !equiposDesactualizados(d) ? [...eq.A, ...eq.B] : d.titulares.map(j => j.id);
+    return { fecha: p.fecha, ids, nombres: {} };
+  }
+  // Ya se abrió la fecha siguiente: la del partido que se acaba de jugar.
+  const m = D.mvps.find(m => m.id < (p.fecha || '9999') && m.id <= hoyArg() && Date.parse(m.id + 'T12:00:00-03:00') > Date.now() - 4 * DIA);
+  if (!m) return null;
+  return { fecha: m.id, ids: m.equipos?.A?.length ? [...m.equipos.A, ...m.equipos.B] : m.anotados || m.candidatos || [], nombres: m.nombres || {} };
+}
+function armarCuenta() {
+  const f = fechaParaCuenta();
+  if (!f || cuentaDe(f.fecha)) return;
+  const personas = Object.fromEntries(f.ids.slice(0, 60).map(id => [id, { n: nombrePersona(id, f.nombres) }]));
+  ui.cuentaEditar = true;
+  return act(() => F.setDoc(F.doc(colCuentas(D.gid), f.fecha), { fecha: f.fecha, total: 0, cobrador: miUid(), alias: '', personas, por: miUid(), ts: Date.now() }),
+    '💰 Listo: poné cuánto salió la cancha');
+}
+
+function mensajeCuenta(c) {
+  const k = numerosCuenta(c), n = id => c.personas[id].n;
+  const L = [`💰 *LA CUENTA* (${fechaLinda(c.id)})`, `Total ${plata(c.total)} · ${plata(k.cuota)} cada uno (${k.ids.length})`, `Junta la plata: *${n(c.cobrador) || nombrePersona(c.cobrador)}*`];
+  if (c.alias) L.push(`🏦 Alias: ${c.alias}`);
+  if (k.pagaron.length) L.push('', `✅ *Pagaron (${k.pagaron.length})*`, ...k.pagaron.map(id => `• ${n(id)}`));
+  const faltan = [...k.dicen, ...k.deben];
+  if (faltan.length) L.push('', `⏳ *Faltan pagar (${faltan.length})*`, ...faltan.map(id => `• ${n(id)}${estadoPago(c, id) === 'dice' ? ' _(dice que pagó)_' : ''}`));
+  L.push('', `Juntado ${plata(k.juntado)} · falta ${plata(k.falta)}`);
+  return L.join('\n');
+}
+
+function tarjetaPlata() {
+  if (!D.cargado.cuentas) return '';
+  const c = cuentaVisible();
+  if (!c) {
+    const f = esAdmin() && fechaParaCuenta();
+    if (!f || cuentaDe(f.fecha)) return '';
+    return card(`
+      <div class="flex items-center gap-3">
+        <span class="text-3xl leading-none">💰</span>
+        <div class="flex-1 min-w-0"><b>La cuenta de la cancha</b><span class="block text-xs text-slate-400">Cuánto salió, quién junta la plata y quién ya pagó. Se arma con los que jugaron el ${esc(fechaLinda(f.fecha))}.</span></div>
+        <button data-action="cuenta-armar" class="${BTN_OK} text-sm shrink-0">Armar</button>
+      </div>`);
+  }
+  const k = numerosCuenta(c), yo = miUid(), f = c.id, mia = c.personas[yo], cobra = puedeCobrar(c);
+  const nom = id => c.personas[id]?.n || nombrePersona(id);
+  const editar = cobra && (ui.cuentaEditar || !c.total);
+  const chipEstado = id => ({
+    cobra: '<span class="rounded-full px-2 py-0.5 text-[11px] font-bold bg-sky-500/20 text-sky-200">Junta la plata</span>',
+    ok: '<span class="rounded-full px-2 py-0.5 text-[11px] font-bold bg-emerald-500/20 text-emerald-300">✅ Pagó</span>',
+    dice: '<span class="rounded-full px-2 py-0.5 text-[11px] font-bold bg-amber-500/20 text-amber-200">🕓 Dice que pagó</span>',
+    debe: '<span class="rounded-full px-2 py-0.5 text-[11px] font-bold bg-red-500/15 text-red-300">Debe</span>',
+  })[estadoPago(c, id)];
+  const filas = k.ids.sort((a, b) => ['dice', 'debe', 'ok', 'cobra'].indexOf(estadoPago(c, a)) - ['dice', 'debe', 'ok', 'cobra'].indexOf(estadoPago(c, b)) || nom(a).localeCompare(nom(b))).map(id => {
+    const x = c.personas[id], e = estadoPago(c, id), j = jugador(id) || D.miembros?.[id];
+    const extra = [x.medio && MEDIOS[x.medio], x.medio === 'efectivo' && x.entrego > k.cuota && e !== 'cobra' ? `paga con ${plata(x.entrego)} → vuelto ${plata(x.entrego - k.cuota)}` : ''].filter(Boolean).join(' · ');
+    return `
+      <li class="flex items-center gap-2.5 py-2">
+        ${j ? avatar({ id, ...j }, 28) : '<span class="w-7 h-7 rounded-full bg-slate-700 grid place-items-center text-xs">👤</span>'}
+        <span class="flex-1 min-w-0"><span class="block truncate font-medium">${esc(nom(id))}${id === yo ? ' <span class="text-xs text-emerald-400">(vos)</span>' : ''}</span>${extra ? `<span class="block text-xs text-slate-400 truncate">${esc(extra)}</span>` : ''}</span>
+        ${chipEstado(id)}
+        ${cobra && e !== 'cobra' ? `<button data-action="cuenta-ok" data-f="${f}" data-id="${id}" class="${BTN_CHIP} ${x.ok ? '' : '!bg-emerald-600 !text-white'}">${x.ok ? 'Deshacer' : '✓ Pagó'}</button>` : ''}
+        ${editar && e !== 'cobra' ? `<button data-action="cuenta-quitar" data-f="${f}" data-id="${id}" title="Sacar de la cuenta" class="${BTN_CHIP} !px-2">✕</button>` : ''}
+      </li>`;
+  }).join('');
+  // Lo mío: cuánto me toca, cómo pago y "ya pagué".
+  const miParte = mia && yo !== c.cobrador && c.total ? `
+    <div class="mt-3 rounded-xl border ${mia.ok ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-amber-400/40 bg-amber-400/10'} p-3 text-sm">
+      ${mia.ok ? `<p class="font-bold text-emerald-300">✅ ${esc(nom(c.cobrador))} confirmó que pagaste tus ${plata(k.cuota)}</p>` : `
+        <p class="font-bold">Te toca pagar <span class="text-xl">${plata(k.cuota)}</span></p>
+        <p class="text-xs text-slate-400 mt-2 mb-1.5">¿Cómo pagás?</p>
+        <div class="flex flex-wrap gap-1.5">${Object.entries(MEDIOS).map(([m, t]) => `<button data-action="cuenta-medio" data-f="${f}" data-m="${m}" aria-pressed="${mia.medio === m}" class="${BTN_CHIP} ${mia.medio === m ? '!bg-emerald-500 !text-slate-950' : ''}">${t}</button>`).join('')}</div>
+        ${mia.medio === 'efectivo' ? `
+          <form data-form="cuenta-entrego" class="flex items-center gap-2 mt-2.5">
+            <input type="hidden" name="f" value="${f}">
+            <span class="text-xs text-slate-300 shrink-0">¿Con cuánto pagás?</span>
+            <input name="entrego" inputmode="numeric" value="${mia.entrego || ''}" placeholder="${k.cuota}" class="${INPUT} !py-1.5 !w-28">
+            <button class="${BTN_CHIP}">OK</button>
+          </form>
+          ${mia.entrego > k.cuota ? `<p class="text-xs text-amber-200 mt-1.5">Te tienen que dar <b>${plata(mia.entrego - k.cuota)}</b> de vuelto.</p>` : ''}` : ''}
+        ${mia.medio === 'transferencia' ? (c.alias
+          ? `<p class="text-xs text-slate-300 mt-2.5">Transferile a <b>${esc(nom(c.cobrador))}</b>: <button data-action="cuenta-copiar-alias" data-f="${f}" class="${BTN_CHIP} !py-1 font-mono">${esc(c.alias)} ${ic('copy')}</button></p>`
+          : `<p class="text-xs text-slate-400 mt-2.5">${esc(nom(c.cobrador))} todavía no puso su alias: pedíselo.</p>`) : ''}
+        <button data-action="cuenta-dice" data-f="${f}" class="${BTN} w-full mt-3 text-sm ${mia.dice ? 'bg-slate-800 text-amber-200' : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'}">${mia.dice ? '🕓 Avisaste que pagaste · deshacer' : '🙌 Ya pagué'}</button>
+        ${mia.dice ? `<p class="text-xs text-slate-400 mt-1.5 text-center">Falta que ${esc(nom(c.cobrador))} lo confirme.</p>` : ''}`}
+    </div>` : '';
+  // Para el que junta la plata (y los admins): las cuentas.
+  const caja = cobra && c.total ? `
+    <div class="mt-3 grid grid-cols-2 gap-2 text-sm">
+      <div class="rounded-xl bg-slate-950/50 px-3 py-2"><div class="text-[10px] uppercase tracking-wide text-slate-400">Juntado</div><div class="font-black text-emerald-300">${plata(k.juntado)}</div></div>
+      <div class="rounded-xl bg-slate-950/50 px-3 py-2"><div class="text-[10px] uppercase tracking-wide text-slate-400">Falta</div><div class="font-black ${k.falta ? 'text-amber-300' : 'text-emerald-300'}">${plata(k.falta)}</div></div>
+      <div class="rounded-xl bg-slate-950/50 px-3 py-2"><div class="text-[10px] uppercase tracking-wide text-slate-400">💵 En efectivo</div><div class="font-bold">${plata(k.efectivo)}</div></div>
+      <div class="rounded-xl bg-slate-950/50 px-3 py-2"><div class="text-[10px] uppercase tracking-wide text-slate-400">🏦 Transferido</div><div class="font-bold">${plata(k.transferencia)}</div></div>
+    </div>
+    ${k.vueltos.length ? `<p class="text-xs text-amber-200 mt-2">💵 Vueltos para dar: ${k.vueltos.map(x => `${esc(nom(x.id))} ${plata(x.v)}`).join(' · ')}</p>` : ''}
+    ${k.dicen.length ? `<p class="text-xs text-amber-200 mt-1">🕓 Dicen que pagaron: fijate y tocá <b>✓ Pagó</b>.</p>` : ''}
+    ${k.sobra > 0 ? `<p class="text-[11px] text-slate-500 mt-1">Por el redondeo sobran ${plata(k.sobra)}.</p>` : ''}` : '';
+  // Editar: importe, quién junta, alias, sumar o sacar gente.
+  const yaEstan = new Set(k.ids);
+  const sumables = [...Object.values(D.miembros || {}), ...Object.keys(D.grupo.invitados || {}).map(id => ({ id, ...jugador(id) }))]
+    .filter(p => p?.id && p.usuario && !yaEstan.has(p.id)).sort((a, b) => a.usuario.localeCompare(b.usuario));
+  const panel = editar ? `
+    <div class="mt-3 space-y-3 rounded-xl border border-slate-700 bg-slate-950/40 p-3">
+      <form data-form="cuenta-total" class="flex items-center gap-2">
+        <input type="hidden" name="f" value="${f}">
+        <label class="text-sm text-slate-300 shrink-0" for="cu-total">Total de la cancha $</label>
+        <input id="cu-total" name="total" inputmode="numeric" value="${c.total || ''}" placeholder="60000" class="${INPUT} !py-2">
+        <button class="${BTN_OK} text-sm shrink-0 !py-2">Guardar</button>
+      </form>
+      ${esAdmin() ? `
+        <div><p class="text-xs text-slate-400 mb-1.5">¿Quién junta la plata?</p>
+          <div class="flex flex-wrap gap-1.5">${k.ids.filter(id => D.miembros?.[id]).map(id => `<button data-action="cuenta-cobrador" data-f="${f}" data-id="${id}" class="${BTN_CHIP} ${id === c.cobrador ? '!bg-sky-500 !text-slate-950' : ''}">${esc(nom(id))}</button>`).join('')}</div></div>` : ''}
+      ${yo === c.cobrador ? `
+        <form data-form="cuenta-alias" class="flex items-center gap-2">
+          <input type="hidden" name="f" value="${f}">
+          <input name="alias" value="${esc(c.alias || '')}" maxlength="20" autocapitalize="none" spellcheck="false" placeholder="Tu alias (opcional)" class="${INPUT} !py-2 font-mono">
+          <button class="${BTN_SEC} text-sm shrink-0 !py-2">Guardar</button>
+        </form>
+        <p class="text-[11px] text-slate-500 -mt-2">Lo ven solo los del grupo, para transferirte. Poné solo el alias: nunca claves ni códigos.</p>` : ''}
+      <div><p class="text-xs text-slate-400 mb-1.5">Sumar a la cuenta</p>
+        ${sumables.length ? `<div class="flex flex-wrap gap-1.5 mb-2">${sumables.map(p => `<button data-action="cuenta-sumar" data-f="${f}" data-id="${p.id}" class="${BTN_CHIP}">${esc(p.usuario)} <span class="text-emerald-400">+</span></button>`).join('')}</div>` : ''}
+        <form data-form="cuenta-externo" class="flex gap-2">
+          <input type="hidden" name="f" value="${f}">
+          <input name="nombre" maxlength="20" placeholder="Otro (sin la app)" class="${INPUT} !py-2">
+          <button class="${BTN_SEC} text-sm shrink-0 !py-2">+ Sumar</button>
+        </form>
+      </div>
+      ${esAdmin() ? `<button data-action="cuenta-borrar" data-f="${f}" class="text-xs text-red-300 hover:text-red-200">Borrar la cuenta</button>` : ''}
+    </div>` : '';
+  return card(`
+    <div class="flex items-start justify-between gap-2">
+      <div class="min-w-0">
+        <h2 class="text-lg font-bold">💰 La cuenta <span class="text-sm font-medium text-slate-400">· ${esc(fechaLinda(f))}</span></h2>
+        <p class="text-sm text-slate-300">${c.total ? `Total <b>${plata(c.total)}</b> · <b>${plata(k.cuota)}</b> cada uno (${k.ids.length})` : cobra ? 'Poné cuánto salió la cancha' : 'Todavía no pusieron cuánto salió'}</p>
+        <p class="text-xs text-slate-400 mt-0.5">Junta la plata: <b class="text-slate-200">${esc(nom(c.cobrador))}</b>${c.alias ? ` · alias <button data-action="cuenta-copiar-alias" data-f="${f}" class="font-mono text-sky-300 underline decoration-dotted">${esc(c.alias)}</button>` : ''}</p>
+      </div>
+      ${cobra && c.total ? `<button data-action="cuenta-editar" class="${BTN_CHIP} shrink-0">${ui.cuentaEditar ? 'Listo' : `${ic('pencil')} Editar`}</button>` : ''}
+    </div>
+    ${c.total ? `<div class="mt-3 h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-emerald-500" style="width:${Math.min(100, k.ids.length ? k.pagaron.length / k.ids.length * 100 : 0)}%"></div></div>
+      <p class="text-xs text-slate-400 mt-1">Pagaron ${k.pagaron.length} de ${k.ids.length}</p>` : ''}
+    ${miParte}${caja}${panel}
+    <ul class="divide-y divide-slate-800 mt-2">${filas}</ul>
+    ${c.total ? `<button data-action="cuenta-copiar" data-f="${f}" class="${BTN_SEC} w-full mt-3 text-sm">${ic('copy')} Copiar la cuenta para WhatsApp</button>` : ''}`);
+}
+
 function tarjetaResultado() {
   const p = D.grupo.partido, t = tiemposPartido();
   const actual = D.resultados.find(x => x.fecha === p.fecha);
@@ -8907,6 +9098,25 @@ const acciones = {
     return act(() => api('decidir', { gid: D.gid, id, aceptar: !!si }, urlGrupo()), si ? `✅ ${p?.usuario || ''} ya está en el grupo` : 'Pedido rechazado');
   },
   'cancelar-pedido': async ({ gid }) => { if (await confirmar('¿Cancelar el pedido para entrar?')) cancelarPedido(gid); },
+  'cuenta-armar': () => armarCuenta(),
+  'cuenta-editar': () => { ui.cuentaEditar = !ui.cuentaEditar; render(); },
+  'cuenta-medio': ({ f, m }) => MEDIOS[m] && cambiarCuenta(f, { [`personas.${miUid()}.medio`]: cuentaDe(f)?.personas[miUid()]?.medio === m ? '' : m }),
+  'cuenta-dice': ({ f }) => cambiarCuenta(f, { [`personas.${miUid()}.dice`]: !cuentaDe(f)?.personas[miUid()]?.dice }, cuentaDe(f)?.personas[miUid()]?.dice ? null : '🙌 Listo, le avisamos que pagaste'),
+  'cuenta-ok': ({ f, id }) => {
+    const x = cuentaDe(f)?.personas[id];
+    if (x) cambiarCuenta(f, { [`personas.${id}.ok`]: !x.ok }, x.ok ? null : `✅ ${x.n || 'Listo'}: pagó`);
+  },
+  'cuenta-quitar': async ({ f, id }) => {
+    const x = cuentaDe(f)?.personas[id];
+    if (x && await confirmar(`¿Sacar a ${x.n} de la cuenta? La cuota de los demás se recalcula.`, { si: 'Sacar' })) cambiarCuenta(f, { [`personas.${id}`]: F.deleteField() });
+  },
+  'cuenta-sumar': ({ f, id }) => cambiarCuenta(f, { [`personas.${id}`]: { n: nombrePersona(id) } }),
+  'cuenta-cobrador': ({ f, id }) => esAdmin() && cambiarCuenta(f, { cobrador: id, alias: '' }, `💰 Ahora junta la plata ${cuentaDe(f)?.personas[id]?.n || ''}`),
+  'cuenta-copiar-alias': ({ f }) => { const c = cuentaDe(f); if (c?.alias) copiar(c.alias, '📋 Alias copiado'); },
+  'cuenta-copiar': ({ f }) => { const c = cuentaDe(f); if (c) copiar(mensajeCuenta(c), '📋 Cuenta copiada. Pegala en el grupo'); },
+  'cuenta-borrar': async ({ f }) => {
+    if (await confirmar('¿Borrar la cuenta de esta fecha? Se pierde quién pagó.', { si: 'Borrar' })) act(() => F.deleteDoc(F.doc(colCuentas(D.gid), f)), 'Cuenta borrada');
+  },
   'cargar-fecha': ({ fecha }) => { ui.cargarFecha = ui.cargarFecha === fecha ? null : fecha; render(); },
   'descartar-resultado': ({ fecha }) => { guardado.set(`${LS}sinResultado:${D.gid}`, [...descartadas(), fecha].slice(-10).join(',')); render(); },
   resultado: ({ ganador, fecha }) => guardarResultado(ganador, null, null, fecha),
@@ -9190,6 +9400,27 @@ const cambios = {
 };
 
 const formularios = {
+  'cuenta-total': f => {
+    const total = Math.round(Number(String(f.get('total') || '').replace(/[^0-9]/g, '')));
+    if (!(total >= 0 && total <= 1e8)) return toast('Poné un importe válido');
+    return cambiarCuenta(f.get('f'), { total }, '💰 Importe guardado');
+  },
+  'cuenta-alias': f => {
+    const alias = String(f.get('alias') || '').trim();
+    if (alias && !/^[A-Za-z0-9.-]{6,20}$/.test(alias)) return toast('El alias tiene de 6 a 20 letras, números, puntos o guiones');
+    return cambiarCuenta(f.get('f'), { alias }, alias ? '🏦 Alias guardado' : 'Alias borrado');
+  },
+  'cuenta-entrego': f => {
+    const n = Math.round(Number(String(f.get('entrego') || '').replace(/[^0-9]/g, '')));
+    if (!(n >= 0 && n <= 1e7)) return toast('Poné con cuánto pagás');
+    return cambiarCuenta(f.get('f'), { [`personas.${miUid()}.entrego`]: n });
+  },
+  'cuenta-externo': f => {
+    const n = String(f.get('nombre') || '').trim().slice(0, 20);
+    if (n.length < 2) return toast('Poné el nombre');
+    if (esInsulto(n)) return toast(MSJ_INSULTO);
+    return cambiarCuenta(f.get('f'), { [`personas.x_${genId(8)}`]: { n } }, `${n} sumado a la cuenta`);
+  },
   'suspender-jugador': f => {
     const id = f.get('id'), n = Math.max(1, Math.min(4, parseInt(f.get('n')) || 1)), p = jugador(id);
     if (!p) return;
