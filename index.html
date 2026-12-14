@@ -3917,7 +3917,7 @@ function vistaReglas() {
       'Arriba aparecen los <b>avisos importantes</b>: si alguien se bajó, si faltan jugadores para hoy o mañana, o si el partido se <b>suspendió</b>. Todos quedan en la <b>' + ic('bell') + ' campanita</b> de arriba (el número rojo son los que no viste) y desde ahí activás las notificaciones al celu.',
       'Podés <b>instalar Fulbo como app</b> (mirá la guía de arriba).',
       'Si el admin cargó la ciudad, arriba ves el <b>pronóstico del clima</b> para la hora del partido (aparece cuando faltan 16 días o menos).',
-      'Desde el día del partido, un admin arma <b>💰 La cuenta</b>: pone cuánto salió la cancha y se divide entre los que jugaron (puede sumar o sacar gente). Elige quién junta la plata; ese puede poner su alias (lo ven solo los que están en esa cuenta y nadie más lo puede cambiar). Cada uno elige cómo paga (efectivo, transferencia u otro), con cuánto, y toca <b>Ya pagué</b>; el que junta la plata lo confirma. Todos ven quién pagó y quién falta.',
+      'Desde el día del partido, un admin arma <b>💰 La cuenta</b>: pone cuánto salió la cancha y se divide entre los que jugaron (puede sumar o sacar gente). Elige quién junta la plata; ese puede poner su alias (lo ven solo los que están en esa cuenta y nadie más lo puede cambiar). Cada uno elige cómo paga (efectivo, transferencia u otro), con cuánto, y toca <b>Ya pagué</b>; el que junta la plata lo confirma. Todos ven quién pagó y quién falta. Queda en un renglón con lo que te toca: se abre y se cierra con un toque, y para cambiar el total, sumar o sacar gente (también alguien sin la app) está <b>Editar total y gente</b>.',
     ])}
     ${seccion(ic('swords') + ' Equipos', [
       'Desde que hay <b>2 anotados</b>, los equipos se arman <b>solos</b> y se rearman cada vez que alguien entra o sale. Al rearmarse, <b>cada uno sigue en el lugar que eligió en la cancha</b>: si dos eligieron el mismo, van uno de cada lado y, si igual se pisan, se lo queda el que se anotó primero. El admin elige en <b>Administrar → Partido → Armado de equipos</b> si son <b>equilibrados</b> (por defecto) o <b>al azar</b>, o si los arma a mano. Los admins y los <b>armadores</b> también los pueden rearmar o pasar gente de un equipo al otro.',
@@ -7006,6 +7006,7 @@ function armarCuenta() {
   if (!f || cuentaDe(f.fecha)) return;
   const personas = Object.fromEntries(f.ids.slice(0, 60).map(id => [id, { n: nombrePersona(id, f.nombres) }]));
   ui.cuentaEditar = true;
+  ui.cuentaAbierta = f.fecha;
   const alias = D.perfil?.alias;
   return act(async () => {
     await F.setDoc(F.doc(colCuentas(D.gid), f.fecha), { fecha: f.fecha, total: 0, cobrador: miUid(), personas, por: miUid(), ts: Date.now() });
@@ -7123,18 +7124,34 @@ function tarjetaPlata() {
       </div>
       ${esAdmin() ? `<button data-action="cuenta-borrar" data-f="${f}" class="text-xs text-red-300 hover:text-red-200">Borrar la cuenta</button>` : ''}
     </div>` : '';
+  // Cerrada es un renglón: lo que me toca a mí y cuántos pagaron. Se abre y se cierra tocándola.
+  const abierta = ui.cuentaAbierta === f, e = mia && estadoPago(c, yo);
+  const pagaron = `<span class="whitespace-nowrap">pagaron ${k.pagaron.length} de ${k.ids.length}</span>`;
+  const resumen = !c.total ? (cobra ? 'Falta poner cuánto salió la cancha' : 'Todavía no pusieron cuánto salió')
+    : e === 'debe' ? `<b class="text-amber-300">Te toca ${plata(k.cuota)}</b> · ${pagaron}`
+    : e === 'dice' ? `<span class="text-amber-200">🕓 Avisaste que pagaste</span> · ${pagaron}`
+    : e === 'ok' ? `<span class="text-emerald-300">✅ Ya pagaste</span> · ${pagaron}`
+    : e === 'cobra' ? `Juntaste <b>${plata(k.juntado)}</b> de ${plata(k.cuota * k.ids.length)} · ${pagaron}`
+    : `${plata(k.cuota)} cada uno · ${pagaron}`;
+  const barra = `
+    <button data-action="cuenta-abrir" data-f="${f}" aria-expanded="${abierta}" class="w-full flex items-center gap-3 text-left">
+      <span class="text-2xl leading-none">💰</span>
+      <span class="flex-1 min-w-0"><b class="block">La cuenta <span class="text-sm font-medium text-slate-400">· ${esc(fechaLinda(f))}</span></b><span class="block text-sm text-slate-300">${resumen}</span></span>
+      ${cobra && k.dicen.length ? `<span class="shrink-0 rounded-full bg-amber-400 text-slate-950 text-xs font-black px-2 py-0.5" title="Para confirmar">${k.dicen.length}</span>` : ''}
+      <span class="shrink-0 rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs font-semibold">${abierta ? 'Cerrar ▴' : 'Abrir ▾'}</span>
+    </button>`;
+  if (!abierta) return card(barra);
   return card(`
-    <div class="flex items-start justify-between gap-2">
+    ${barra}
+    <div class="flex items-start justify-between gap-2 mt-3 pt-3 border-t border-slate-800">
       <div class="min-w-0">
-        <h2 class="text-lg font-bold">💰 La cuenta <span class="text-sm font-medium text-slate-400">· ${esc(fechaLinda(f))}</span></h2>
         <p class="text-sm text-slate-300">${c.total ? `Total <b>${plata(c.total)}</b> · <b>${plata(k.cuota)}</b> cada uno (${k.ids.length})` : cobra ? 'Poné cuánto salió la cancha' : 'Todavía no pusieron cuánto salió'}</p>
         <p class="text-xs text-slate-400 mt-0.5">Junta la plata: <b class="text-slate-200">${esc(nom(c.cobrador))}</b>${alias ? ` · alias <button data-action="cuenta-copiar-alias" data-f="${f}" class="font-mono text-sky-300 underline decoration-dotted">${esc(alias)}</button>` : ''}</p>
         ${yo === c.cobrador && !alias && miAlias ? `<button data-action="cuenta-usar-alias" data-f="${f}" class="${BTN_CHIP} mt-1.5">🏦 Poner mi alias (${esc(miAlias)})</button>` : ''}
       </div>
-      ${cobra && c.total ? `<button data-action="cuenta-editar" class="${BTN_CHIP} shrink-0">${ui.cuentaEditar ? 'Listo' : `${ic('pencil')} Editar`}</button>` : ''}
+      ${cobra && c.total ? `<button data-action="cuenta-editar" class="${BTN_CHIP} shrink-0">${ui.cuentaEditar ? 'Listo' : `${ic('pencil')} Editar total y gente`}</button>` : ''}
     </div>
-    ${c.total ? `<div class="mt-3 h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-emerald-500" style="width:${Math.min(100, k.ids.length ? k.pagaron.length / k.ids.length * 100 : 0)}%"></div></div>
-      <p class="text-xs text-slate-400 mt-1">Pagaron ${k.pagaron.length} de ${k.ids.length}</p>` : ''}
+    ${c.total ? `<div class="mt-3 h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-emerald-500" style="width:${Math.min(100, k.ids.length ? k.pagaron.length / k.ids.length * 100 : 0)}%"></div></div>` : ''}
     ${miParte}${caja}${panel}
     <ul class="divide-y divide-slate-800 mt-2">${filas}</ul>
     ${c.total ? `<button data-action="cuenta-copiar" data-f="${f}" class="${BTN_SEC} w-full mt-3 text-sm">${ic('copy')} Copiar la cuenta para WhatsApp</button>` : ''}`);
@@ -9140,6 +9157,7 @@ const acciones = {
   },
   'cancelar-pedido': async ({ gid }) => { if (await confirmar('¿Cancelar el pedido para entrar?')) cancelarPedido(gid); },
   'cuenta-armar': () => armarCuenta(),
+  'cuenta-abrir': ({ f }) => { const abrir = ui.cuentaAbierta !== f; ui.cuentaAbierta = abrir ? f : null; if (!abrir) ui.cuentaEditar = false; render(); },
   'cuenta-editar': () => { ui.cuentaEditar = !ui.cuentaEditar; render(); },
   'cuenta-medio': ({ f, m }) => MEDIOS[m] && cambiarCuenta(f, { [`personas.${miUid()}.medio`]: cuentaDe(f)?.personas[miUid()]?.medio === m ? '' : m }),
   'cuenta-dice': ({ f }) => cambiarCuenta(f, { [`personas.${miUid()}.dice`]: !cuentaDe(f)?.personas[miUid()]?.dice }, cuentaDe(f)?.personas[miUid()]?.dice ? null : '🙌 Listo, le avisamos que pagaste'),
