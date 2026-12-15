@@ -94,7 +94,7 @@ const CONFIG = {
   // Servidores (api/*.js). Hoy corren en Vercel y también en un Worker de Cloudflare (worker/).
   // Cuando el Worker esté publicado y probado, poné su dirección en apiCloudflare
   // ("https://fulbo-api.<subdominio>.workers.dev/") y la página pasa a usarlo. Vacío = Vercel.
-  apiCloudflare: '',
+  apiCloudflare: 'https://fulbo-api.ryangasparin52.workers.dev/',
   // En fulbo-one.vercel.app y en la compu, mismo dominio; desde cualquier otro lado van a Vercel.
   api: ['fulbo-one.vercel.app', 'localhost', '127.0.0.1'].includes(location.hostname) ? '/api/' : 'https://fulbo-one.vercel.app/api/',
   // Clave pública para notificaciones (Firebase → Configuración → Cloud Messaging →
