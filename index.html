@@ -115,6 +115,8 @@ const CONFIG = {
   adsense: { cliente: 'ca-pub-9018752381542886', bloque: '' },
   // Cafecito (cafecito.app/<usuario>): botón ☕ arriba al lado de Ayuda, link al pie y tarjeta en la Ayuda. Vacío = no se muestra.
   cafecito: 'ggasparin52',
+  // Mail de contacto/soporte: tarjeta en la Ayuda y link en los pies. Vacío = no se muestra.
+  contacto: 'g52gamedev@gmail.com',
   // Google Analytics: el "ID de medición" (G-…) de Firebase → Analytics. Vacío = sin analíticas.
   analytics: 'G-4P1HC1NZPC',
 };
@@ -2750,6 +2752,14 @@ const tarjetaCafecito = () => cafecitoUrl() ? `
     <span class="flex-1 min-w-0"><b class="block text-amber-200">¿Te sirve Fulbo? Invitame un cafecito</b><span class="text-sm text-slate-400">Es gratis y lo hago en mis ratos libres. Con un cafecito me ayudás a mantenerlo.</span></span>
   </a>` : '';
 
+// Contacto/soporte (CONFIG.contacto): abre el mail con el asunto ya puesto.
+const contactoUrl = () => CONFIG.contacto ? `mailto:${CONFIG.contacto}?subject=${encodeURIComponent('Fulbo: consulta o problema')}` : '';
+const tarjetaContacto = () => contactoUrl() ? `
+  <a href="${contactoUrl()}" class="flex items-center gap-3 rounded-2xl border border-sky-400/30 bg-sky-500/10 px-4 py-3 hover:bg-sky-500/15 transition">
+    <span class="text-sky-300">${ic('mail', '!w-8 !h-8')}</span>
+    <span class="flex-1 min-w-0"><b class="block text-sky-200">¿Algo no anda o tenés una idea? Escribime</b><span class="text-sm text-slate-400 break-all">${CONFIG.contacto}</span></span>
+  </a>` : '';
+
 // Pie con los términos y la privacidad.
 // Con la barra de abajo, estos links van debajo de ella (ver navInferior).
 const pie = () => CONFIG.publico && !(D.user && D.perfil) ? `
@@ -2757,7 +2767,8 @@ const pie = () => CONFIG.publico && !(D.user && D.perfil) ? `
     <a href="#/terminos" class="hover:text-slate-300">Términos</a> ·
     <a href="#/privacidad" class="hover:text-slate-300">Privacidad</a> ·
     <a href="#/ayuda" class="hover:text-slate-300">Ayuda</a> ·
-    <a href="/que-es" class="hover:text-slate-300">Qué es Fulbo</a>${cafecitoUrl() ? ` ·
+    <a href="/que-es" class="hover:text-slate-300">Qué es Fulbo</a>${contactoUrl() ? ` ·
+    <a href="${contactoUrl()}" class="hover:text-slate-300">Contacto</a>` : ''}${cafecitoUrl() ? ` ·
     <a href="${cafecitoUrl()}" target="_blank" rel="noopener" class="hover:text-amber-200">☕ Cafecito</a>` : ''}
   </p>` : '';
 const encabezado = (icono, titulo, texto = '') => `
@@ -3616,7 +3627,7 @@ function navInferior() {
         ${item('#/perfil', 'perfil', 'user', 'Perfil')}
       </div>
       <p class="max-w-2xl mx-auto -mt-1 pb-1.5 text-center text-[10px] text-slate-600">
-        ${CONFIG.publico ? '<a href="#/terminos" class="hover:text-slate-300">Términos</a> · <a href="#/privacidad" class="hover:text-slate-300">Privacidad</a> · ' : ''}<a href="#/ayuda" class="hover:text-slate-300">Ayuda</a>${cafecitoUrl() ? ` · <a href="${cafecitoUrl()}" target="_blank" rel="noopener" class="hover:text-amber-200">☕ Invitame un cafecito</a>` : ''}
+        ${CONFIG.publico ? '<a href="#/terminos" class="hover:text-slate-300">Términos</a> · <a href="#/privacidad" class="hover:text-slate-300">Privacidad</a> · ' : ''}<a href="#/ayuda" class="hover:text-slate-300">Ayuda</a>${contactoUrl() ? ` · <a href="${contactoUrl()}" class="hover:text-slate-300">Contacto</a>` : ''}${cafecitoUrl() ? ` · <a href="${cafecitoUrl()}" target="_blank" rel="noopener" class="hover:text-amber-200">☕ Invitame un cafecito</a>` : ''}
       </p>
     </div>`;
 }
@@ -4045,6 +4056,7 @@ function vistaReglas() {
       'A los admins les aparece un globito rojo con las <b>solicitudes pendientes</b>, en el Inicio y arriba del partido.',
       'En <b>Inicio</b> ves el partido de hoy (o el próximo) y tus grupos; tocá uno para entrar y volvé con la flecha de arriba. En <b>Calendario</b> ves las fechas de todos tus grupos por mes o semana, si se te pisan dos horarios, y las podés <b>agendar</b> en el calendario del celu.',
     ])}
+    ${tarjetaContacto()}
     ${tarjetaCafecito()}
     ${pie()}`;
 }
