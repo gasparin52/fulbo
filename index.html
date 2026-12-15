@@ -53,6 +53,8 @@
     /* En un modal, la lista de un desplegable se abre adentro (empuja lo de abajo) en vez de flotar y cortarse. */
     [data-modal-cuerpo] [data-lista], [data-modal-cuerpo] [data-cal] { position: static; margin-top: .25rem; }
     .sin-barra { scrollbar-width: none; }
+    /* Si AdSense no tiene un anuncio para mostrar, desaparece todo el banner (sin hueco). */
+    #anuncio:has(ins[data-ad-status="unfilled"]) { display: none; }
     .sin-barra::-webkit-scrollbar { display: none; }
     .confeti i { position: absolute; top: -1rem; width: 6px; height: 11px; border-radius: 1px; opacity: .85; animation: caer 3s linear infinite; }
     @media (prefers-reduced-motion: reduce) {
@@ -63,7 +65,13 @@
   </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen antialiased">
-  <div id="app" class="max-w-2xl mx-auto px-4 pt-6 pb-32 space-y-5"><p class="text-slate-400">Cargando…</p></div>
+  <!-- Mientras carga (y para buscadores y la revisión de AdSense, que leen la página sin JavaScript):
+       un texto real en vez de un "Cargando…" vacío. La app lo reemplaza apenas arranca. -->
+  <div id="app" class="max-w-2xl mx-auto px-4 pt-6 pb-32 space-y-5">
+    <h1 class="text-3xl font-black">Fulbo ⚽ Armá el fulbo en un toque</h1>
+    <p class="text-slate-300">Organizá el fútbol 5 de todas las semanas: cada uno se anota o se baja solo, los equipos salen parejos, cada uno elige su posición en la cancha, se divide la cuenta de la cancha y al final votan al mejor del partido. Gratis y sin descargar nada.</p>
+    <p class="text-slate-400">Cargando… · <a href="/que-es" class="underline">Qué es Fulbo y cómo se usa</a></p>
+  </div>
   <div id="anuncio" class="hidden max-w-2xl mx-auto px-4 -mt-28 pb-28"></div>
   <nav id="nav" aria-label="Navegación"></nav>
   <div id="modal"></div>
@@ -83,8 +91,11 @@ const CONFIG = {
   // Los usuarios entran con nombre de usuario; por dentro Firebase usa
   // "usuario@dominio". Tiene que coincidir con firestore.rules.
   dominio: 'fulbo.app',
-  // Base de las funciones de Vercel (api/*.js). En fulbo-one.vercel.app y en la compu, mismo dominio;
-  // desde cualquier otro lado (GitHub Pages, fulbo5.com en Firebase Hosting) van a Vercel.
+  // Servidores (api/*.js). Hoy corren en Vercel y también en un Worker de Cloudflare (worker/).
+  // Cuando el Worker esté publicado y probado, poné su dirección en apiCloudflare
+  // ("https://fulbo-api.<subdominio>.workers.dev/") y la página pasa a usarlo. Vacío = Vercel.
+  apiCloudflare: '',
+  // En fulbo-one.vercel.app y en la compu, mismo dominio; desde cualquier otro lado van a Vercel.
   api: ['fulbo-one.vercel.app', 'localhost', '127.0.0.1'].includes(location.hostname) ? '/api/' : 'https://fulbo-one.vercel.app/api/',
   // Clave pública para notificaciones (Firebase → Configuración → Cloud Messaging →
   // Certificados push web). Vacía = no se ofrece activar notificaciones.
@@ -102,8 +113,8 @@ const CONFIG = {
   // AdSense: un banner abajo de todo, solo en fulbo5.com. Vacío = sin anuncios.
   // cliente = "ca-pub-…" (AdSense → Cuenta); bloque = el número del bloque de anuncios.
   adsense: { cliente: 'ca-pub-9018752381542886', bloque: '' },
-  // Cafecito (cafecito.app/<usuario>): botón chico para invitar un café al creador. Vacío = no se muestra.
-  cafecito: '',
+  // Cafecito (cafecito.app/<usuario>): link al pie y tarjeta al final de la Ayuda. Vacío = no se muestra.
+  cafecito: 'ggasparin52',
   // Google Analytics: el "ID de medición" (G-…) de Firebase → Analytics. Vacío = sin analíticas.
   analytics: 'G-4P1HC1NZPC',
 };
@@ -1297,9 +1308,11 @@ function cieloDe(codigo, dia) {
 // Los avisos importantes (alguien se bajó, faltan jugadores, partido suspendido) los
 // arma y guarda api/avisar.js en el grupo, y de paso manda la notificación al celu.
 // El servidor decide si corresponde y no repite avisos, así que acá se lo llama sin miedo.
-const urlCuenta = () => CONFIG.apiCuenta || CONFIG.api + 'cuenta';
-const urlGrupo = () => CONFIG.apiGrupo || CONFIG.api + 'grupo';
-const urlAvisar = () => CONFIG.apiAvisar || CONFIG.api + 'avisar';
+// Con apiCloudflare cargado, todos los lados (menos la compu) usan el Worker.
+const apiBase = () => CONFIG.apiCloudflare && !['localhost', '127.0.0.1'].includes(location.hostname) ? CONFIG.apiCloudflare : CONFIG.api;
+const urlCuenta = () => CONFIG.apiCuenta || apiBase() + 'cuenta';
+const urlGrupo = () => CONFIG.apiGrupo || apiBase() + 'grupo';
+const urlAvisar = () => CONFIG.apiAvisar || apiBase() + 'avisar';
 async function avisar(tipo, datos = {}) {
   if (!urlAvisar() || !D.user || !D.gid) return;
   try {
@@ -2728,13 +2741,23 @@ function vistaLogin() {
     ${pie()}`;
 }
 
+// Link a Cafecito (CONFIG.cafecito). Sin usuario cargado no se muestra en ningún lado.
+const cafecitoUrl = () => CONFIG.cafecito ? `https://cafecito.app/${encodeURIComponent(CONFIG.cafecito)}` : '';
+const tarjetaCafecito = () => cafecitoUrl() ? `
+  <a href="${cafecitoUrl()}" target="_blank" rel="noopener" class="flex items-center gap-3 rounded-2xl border border-amber-400/30 bg-amber-500/10 px-4 py-3 hover:bg-amber-500/15 transition">
+    <span class="text-3xl">☕</span>
+    <span class="flex-1 min-w-0"><b class="block text-amber-200">¿Te sirve Fulbo? Invitame un cafecito</b><span class="text-sm text-slate-400">Es gratis y lo hago en mis ratos libres. Con un cafecito me ayudás a mantenerlo.</span></span>
+  </a>` : '';
+
 // Pie con los términos y la privacidad.
 // Con la barra de abajo, estos links van debajo de ella (ver navInferior).
 const pie = () => CONFIG.publico && !(D.user && D.perfil) ? `
   <p class="text-center text-xs text-slate-600 pt-4">
     <a href="#/terminos" class="hover:text-slate-300">Términos</a> ·
     <a href="#/privacidad" class="hover:text-slate-300">Privacidad</a> ·
-    <a href="#/ayuda" class="hover:text-slate-300">Ayuda</a>
+    <a href="#/ayuda" class="hover:text-slate-300">Ayuda</a> ·
+    <a href="/que-es" class="hover:text-slate-300">Qué es Fulbo</a>${cafecitoUrl() ? ` ·
+    <a href="${cafecitoUrl()}" target="_blank" rel="noopener" class="hover:text-amber-200">☕ Cafecito</a>` : ''}
   </p>` : '';
 const encabezado = (icono, titulo, texto = '') => `
   <div class="text-center pt-6">
@@ -3591,7 +3614,7 @@ function navInferior() {
         ${item('#/perfil', 'perfil', 'user', 'Perfil')}
       </div>
       <p class="max-w-2xl mx-auto -mt-1 pb-1.5 text-center text-[10px] text-slate-600">
-        ${CONFIG.publico ? '<a href="#/terminos" class="hover:text-slate-300">Términos</a> · <a href="#/privacidad" class="hover:text-slate-300">Privacidad</a> · ' : ''}<a href="#/ayuda" class="hover:text-slate-300">Ayuda</a>${CONFIG.cafecito ? ` · <a href="https://cafecito.app/${encodeURIComponent(CONFIG.cafecito)}" target="_blank" rel="noopener" class="hover:text-amber-200">☕ Invitame un cafecito</a>` : ''}
+        ${CONFIG.publico ? '<a href="#/terminos" class="hover:text-slate-300">Términos</a> · <a href="#/privacidad" class="hover:text-slate-300">Privacidad</a> · ' : ''}<a href="#/ayuda" class="hover:text-slate-300">Ayuda</a>${cafecitoUrl() ? ` · <a href="${cafecitoUrl()}" target="_blank" rel="noopener" class="hover:text-amber-200">☕ Invitame un cafecito</a>` : ''}
       </p>
     </div>`;
 }
@@ -4020,6 +4043,7 @@ function vistaReglas() {
       'A los admins les aparece un globito rojo con las <b>solicitudes pendientes</b>, en el Inicio y arriba del partido.',
       'En <b>Inicio</b> ves el partido de hoy (o el próximo) y tus grupos; tocá uno para entrar y volvé con la flecha de arriba. En <b>Calendario</b> ves las fechas de todos tus grupos por mes o semana, si se te pisan dos horarios, y las podés <b>agendar</b> en el calendario del celu.',
     ])}
+    ${tarjetaCafecito()}
     ${pie()}`;
 }
 
@@ -8349,8 +8373,10 @@ addEventListener('popstate', () => {
 });
 
 // ---------------- Publicidad ----------------
-// Un banner abajo de todo, solo en fulbo5.com y con la sesión iniciada (en GitHub Pages y
-// en Vercel no hay anuncios). Va fuera de #app para que no se borre cada vez que se redibuja.
+// Un banner chico abajo de todo (después del contenido, nunca encima de botones ni fijo en la
+// pantalla), solo en fulbo5.com y con la sesión iniciada (en GitHub Pages y en Vercel no hay
+// anuncios). Alto fijo de 100 px como máximo: AdSense elige un anuncio que entre ahí.
+// Va fuera de #app para que no se borre cada vez que se redibuja.
 const conAnuncios = () => !!(CONFIG.adsense.cliente && CONFIG.adsense.bloque) && /(^|\.)fulbo5\.com$/.test(location.hostname);
 let anuncioMontado = false;
 function anuncio() {
@@ -8366,7 +8392,7 @@ function anuncio() {
   document.head.append(s);
   el.innerHTML = `
     <p class="text-[10px] uppercase tracking-wider text-slate-600 mb-1">Publicidad</p>
-    <ins class="adsbygoogle" style="display:block" data-ad-client="${CONFIG.adsense.cliente}" data-ad-slot="${CONFIG.adsense.bloque}" data-ad-format="auto" data-full-width-responsive="true"></ins>`;
+    <ins class="adsbygoogle" style="display:block;width:100%;height:100px;max-height:100px;overflow:hidden" data-ad-client="${CONFIG.adsense.cliente}" data-ad-slot="${CONFIG.adsense.bloque}"></ins>`;
   (window.adsbygoogle = window.adsbygoogle || []).push({});
 }
 

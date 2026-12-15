@@ -1,0 +1,23 @@
+# Worker de Cloudflare con los servidores de Fulbo (ver worker/index.js).
+# Lo publica el workflow de GitHub. Los secretos (FIREBASE_SERVICE_ACCOUNT, RESEND_API_KEY)
+# los carga ese mismo workflow desde los secretos de GitHub.
+name = "fulbo-api"
+main = "index.js"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+[vars]
+# Para verificar App Check (solo si EXIGIR_APPCHECK=1).
+FIREBASE_PROJECT_NUMBER = "52183970723"
+
+# api/*.js importan firebase-admin, que no anda en Workers: acá se cambia por worker/firebase.js.
+[alias]
+"firebase-admin/app" = "./firebase.js"
+"firebase-admin/auth" = "./firebase.js"
+"firebase-admin/firestore" = "./firebase.js"
+"firebase-admin/messaging" = "./firebase.js"
+"firebase-admin/app-check" = "./firebase.js"
+
+[observability]
+enabled = true

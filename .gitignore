@@ -2,3 +2,9 @@
 node_modules/
 .vercel/
 *-firebase-adminsdk-*.json
+
+# Claves locales del Worker de Cloudflare (no se suben)
+.dev.vars
+.wrangler/
+firebase-debug*.log
+firestore-debug.log

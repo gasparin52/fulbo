@@ -7,7 +7,7 @@ App para que un grupo se anote al fulbo: cuentas con usuario y contraseña, grup
   - <https://gasparin52.github.io/fulbo/>: GitHub Pages.
   - <https://fulbo-one.vercel.app>: Vercel (la que se usa desde el laburo).
 - **Datos y login**: Firebase (Authentication + Firestore), proyecto `fulbo-5d6f5`.
-- **Servidores** (funciones de Vercel en `api/`): `grupo.js` (votos secretos y entrar a grupos), `cuenta.js` (mail de recuperación, contraseña olvidada, borrar cuenta) y `avisar.js` (avisos, asistencia y fecha fija).
+- **Servidores** (`api/`, en Vercel y en un Worker de Cloudflare, ver punto 2b): `grupo.js` (votos secretos y entrar a grupos), `cuenta.js` (mail de recuperación, contraseña olvidada, borrar cuenta) y `avisar.js` (avisos, asistencia y fecha fija).
 
 ## Cómo funciona
 
@@ -58,6 +58,25 @@ App para que un grupo se anote al fulbo: cuentas con usuario y contraseña, grup
    - `FIREBASE_SERVICE_ACCOUNT`: abrí el `.json` con el Bloc de notas, copiá **todo** y pegalo como valor.
 5. **Deploy**. Cuando termine, copiá el dominio (el nuestro es `fulbo-one.vercel.app`).
 6. En `index.html`, `CONFIG.api` apunta a `https://fulbo-one.vercel.app/api/` desde cualquier lado que no sea Vercel. Si el dominio cambia, cambialo ahí.
+
+### 2b. Cloudflare (servidores, plan gratis)
+
+Vercel Hobby no permite uso comercial, así que los mismos servidores corren también en un Worker de Cloudflare (`worker/`), que en el plan gratis sí lo permite y no pide tarjeta (100.000 pedidos por día).
+
+- `worker/index.js` usa **los mismos** `api/*.js`; `worker/firebase.js` reemplaza a `firebase-admin` (que no anda en Workers) hablando directo con las APIs de Google. `worker/wrangler.toml` hace el cambio sin tocar `api/`.
+- Lo publica `.github/workflows/cloudflare-worker.yml` cuando cambian `api/` o `worker/`.
+- La página lo usa cuando `CONFIG.apiCloudflare` tiene su dirección. Vacío = Vercel (que queda de respaldo).
+
+Para activarlo (una sola vez):
+
+1. Crear la cuenta en <https://dash.cloudflare.com/sign-up> (o usar la que maneja el DNS de fulbo5.com).
+2. **Workers & Pages**: elegir el subdominio `….workers.dev`.
+3. **Mi perfil → API Tokens → Create Token → "Edit Cloudflare Workers"** → copiar el token.
+4. En GitHub → Settings → Secrets and variables → Actions, agregar `CLOUDFLARE_API_TOKEN` (el token), `CLOUDFLARE_ACCOUNT_ID` (el *Account ID* que aparece en Workers & Pages) y `RESEND_API_KEY` (en Vercel está oculta: crear otra en resend.com → API Keys) y `FIREBASE_SERVICE_ACCOUNT` (Firebase → Configuración del proyecto → Cuentas de servicio → *Generar nueva clave privada*; se pega el `.json` entero).
+5. GitHub → Actions → **Publicar en Cloudflare** → *Run workflow*. Queda en `https://fulbo-api.<subdominio>.workers.dev`.
+6. Probarlo y recién ahí poner esa dirección en `CONFIG.apiCloudflare`.
+
+Probar en la compu (con los emuladores de Firebase andando): `cd worker` y `npx wrangler dev`, con un `worker/.dev.vars` que tenga `FIREBASE_SERVICE_ACCOUNT`, `FIRESTORE_EMULATOR_HOST` y `FIREBASE_AUTH_EMULATOR_HOST`.
 
 ### 3. Notificaciones al celu
 
