@@ -9250,7 +9250,11 @@ const acciones = {
       if (!suyo) return toast('Solo se ubican los titulares');
       ui.elegidoCancha = null;
       // En un lugar del otro equipo: pasa a ese equipo y, si había alguien, ese viene a su lugar.
+      // Si el lugar estaba vacío y los equipos quedan desparejos (uno con 2 más), otro hace el
+      // camino inverso, como al aprobar un pedido de cambio (ver compensarCambio).
+      let vuelve = null;
       if (suyo !== e) return actualizarGrupo(s => {
+        vuelve = null;
         const q = s.equipos;
         if (!q?.[suyo]?.includes(el)) return;
         const M = lugaresDe(q, s.anotados, posicionesCerradas());
@@ -9268,7 +9272,10 @@ const acciones = {
         if (de >= 0) M[suyo].ocupa[de] = otro || null;
         q.pos = posDeLugares(M);
         q.editado = true;
-      }, ahi ? `⇄ ${jugador(el)?.usuario} y ${jugador(ahi)?.usuario} cambiaron de equipo` : `⇄ ${jugador(el)?.usuario} pasó al otro equipo`);
+        if (!otro) vuelve = compensarCambio(s, el, e);
+      }).then(ok => ok && toast(ahi ? `⇄ ${jugador(el)?.usuario} y ${jugador(ahi)?.usuario} cambiaron de equipo`
+        : vuelve ? `⇄ ${jugador(el)?.usuario} pasó al otro equipo y ${jugador(vuelve)?.usuario || 'otro'} vino a este, para que queden parejos`
+        : `⇄ ${jugador(el)?.usuario} pasó al otro equipo`));
       return actualizarGrupo(s => {
         if (!s.equipos) return;
         const M = lugaresDe(s.equipos, s.anotados, posicionesCerradas());
